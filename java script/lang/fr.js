@@ -276,6 +276,7 @@
     "inv.history": "HISTORIQUE DES PAIEMENTS",
     "inv.paidLine": "Payé : {amount}",
     "inv.noPayments": "Aucun paiement pour le moment.",
+    "inv.coverage": "{n} m²/carton",
     "inv.thanks": "Merci pour votre achat.",
     "inv.continued": "FACTURE — SUITE",
     "inv.continuedHeading": "{title} (suite)",

@@ -548,10 +548,10 @@ html[data-currency-unit="centimes"] :is(.invoice, #invoicePages) .inv-totals td:
   .topbar, .sidebar, main, .no-print, .toast { display: none !important; }
   .app { display: block; height: auto; }
   .preview-panel { display: block !important; width: auto; padding: 0; overflow: visible; }
-  .invoice { border: 0; padding: 15mm; font-size: 11pt; }
+  .invoice { border: 0; padding: 10mm; font-size: 11pt; }
   .inv-biz-name { font-size: 15pt; }
   .inv-title { font-size: 20pt; }
-  .inv-table th, .inv-table td { font-size: 10.5pt; }
+  .inv-table th, .inv-table td { font-size: 10pt; }
   .inv-table tr, .inv-totals, .inv-summary, .inv-status, .inv-payments, .inv-carried, .inv-delivery { page-break-inside: avoid; }
   html[data-paper="a5"] .invoice { padding: 10mm; font-size: 10pt; }
   html[data-paper="a5"] .inv-biz-name { font-size: 13pt; }
@@ -569,9 +569,11 @@ html[data-currency-unit="centimes"] :is(.invoice, #invoicePages) .inv-totals td:
 
 .inv-sheets {
   --page-w: 210mm; --page-h: 296.5mm;          /* a hair under the sheet, so a page can never spill onto an extra blank sheet */
-  --pad-x: 15mm; --pad-top: 15mm; --pad-bottom: 20mm; --foot: 9mm;
+  /* 10 mm at the sides and 9 mm at the top: inside what every office printer can print, and 5 mm + 6 mm more room than before.
+     The bottom keeps a band free for the footer (page line, and the thank-you on the last page): see .inv-page-bottom. */
+  --pad-x: 10mm; --pad-top: 9mm; --pad-bottom: 21mm; --foot: 6.5mm;
 }
-html[data-paper="a5"] .inv-sheets { --page-w: 148mm; --page-h: 209.5mm; --pad-x: 10mm; --pad-top: 10mm; --pad-bottom: 16mm; --foot: 6mm; }
+html[data-paper="a5"] .inv-sheets { --page-w: 148mm; --page-h: 209.5mm; --pad-x: 10mm; --pad-top: 10mm; --pad-bottom: 19mm; --foot: 5.5mm; }
 
 .inv-sheets .inv-page {
   position: relative; width: var(--page-w); height: var(--page-h); padding: var(--pad-top) var(--pad-x) var(--pad-bottom);
@@ -585,7 +587,7 @@ html[data-paper="a5"] .inv-sheets .inv-page { font-size: 10pt; }
 .inv-sheets .inv-page-body > :first-child { margin-top: 0; }
 .inv-sheets .inv-biz-name { font-size: 15pt; }
 .inv-sheets .inv-title { font-size: 20pt; }
-.inv-sheets .inv-table th, .inv-sheets .inv-table td { font-size: 10.5pt; }
+.inv-sheets .inv-table th, .inv-sheets .inv-table td { font-size: 10pt; }
 html[data-paper="a5"] .inv-sheets .inv-biz-name { font-size: 13pt; }
 html[data-paper="a5"] .inv-sheets .inv-title { font-size: 17pt; }
 html[data-paper="a5"] .inv-sheets .inv-table th, html[data-paper="a5"] .inv-sheets .inv-table td { font-size: 9.5pt; }
@@ -605,8 +607,9 @@ html[data-paper="a5"] .inv-sheets .inv-table th, html[data-paper="a5"] .inv-shee
 /* The footer: invoice number on the left, seller name in the middle, page number on the right. The middle column is a fixed share of
    the width and the two side columns are equal (1fr each), so the name sits in the middle of the SHEET however long or short the
    other two are. A long name wraps (at most two lines, then it is cut) inside its own column and can never push the others. */
+.inv-sheets .inv-page-bottom { position: absolute; left: var(--pad-x); right: var(--pad-x); bottom: var(--foot); }
+.inv-sheets .inv-foot-thanks { margin-bottom: 3px; text-align: center; font-size: 9pt; line-height: 1.3; color: #333; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .inv-sheets .inv-page-foot {
-  position: absolute; left: var(--pad-x); right: var(--pad-x); bottom: var(--foot);
   display: grid; grid-template-columns: 1fr minmax(0, 44%) 1fr; align-items: start; column-gap: 8px;
   padding-top: 4px; border-top: 1px solid #ddd; font-size: 8.5pt; line-height: 1.3; color: #666;
 }

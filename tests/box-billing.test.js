@@ -74,7 +74,7 @@ test("A. GPT: 10 m² at 1,400 DA/m², 1.44 m² per box -> 7 boxes, 10.08 m², 14
 
   // the live preview shows what will be saved
   const preview = api.invoiceHtml(api.buildInvoiceData(api.getSale(), "INV-000001", new Date().toISOString()));
-  assert.match(preview, /<td>GPT \(60 × 60\)<\/td><td class="num">7 Boxes<div class="inv-sub">10\.08 m²<\/div><\/td><td class="num">1,400 <span class="inv-unit">\/ m²<\/span><\/td><td class="num">14,112<\/td>/);
+  assert.match(preview, /<td>GPT \(60 × 60\)<div class="inv-sub"><span class="inv-cov">1\.44 m²\/box<\/span><\/div><\/td><td class="num">7 Boxes<div class="inv-sub">10\.08 m²<\/div><\/td><td class="num">1,400 <span class="inv-unit">\/ m²<\/span><\/td><td class="num">14,112<\/td>/);
 
   // the saved invoice
   const invoice = await complete(api);
@@ -145,7 +145,9 @@ test("C. Metro Gray Decor: 10 pieces at 1,600 DA/piece -> 10 Pieces, 16,000 DA, 
   assert.equal(stock(api, "decor"), 90);
   const printed = cells(printedRows(api, invoice)[0]);
   assert.deepEqual(plain(printed), { qty: "10 Pieces", price: '1,600 <span class="inv-unit">/ Piece</span>', total: "16,000" });
-  assert.doesNotMatch(api.invoiceHtml(invoice), /m²|Box/, "no m² and no boxes anywhere on the line");
+  // The only m² on the line is the product's coverage per box (information about the product): the quantity, price and total
+  // cells are the pieces sold, in pieces, with no area and no box.
+  assert.doesNotMatch(api.invoiceHtml(invoice).replace(/<span class="inv-cov">[^<]*<\/span>/, ""), /m²|Box/, "no m² and no boxes anywhere on the line, apart from the coverage");
 });
 
 test("C. the pricing unit decides, not the name or the dimensions: a 'Decor' priced per m² is converted, a tile named GPT priced per piece is not", async () => {

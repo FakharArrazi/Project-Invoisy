@@ -71,16 +71,18 @@ def print_invoice(page, name, spec, paper="A4", language="en"):
     page.pdf(path=str(path), prefer_css_page_size=True, print_background=True)   # fires "beforeprint" like the print dialog
     return read_pdf(path)
 
-SUMMARY = ["Subtotal", "Discount", "Tax", "Total Paid", "Remaining", "STATUS:"]
-SUMMARY_FR = ["Sous-total", "Remise", "Taxe", "Total payé", "Reste à payer", "STATUT :"]
+# A tax line is printed only when an invoice has tax (the Sell page has none any more), so it is not part of the usual summary.
+SUMMARY = ["Subtotal", "Discount", "Total Paid", "Remaining", "STATUS:"]
+SUMMARY_FR = ["Sous-total", "Remise", "Total payé", "Reste à payer", "STATUT :"]
 
 def pages_with(pages, needle):
     return [i for i, p in enumerate(pages) if needle in p["text"]]
 
 def summary_together(pages, keys=SUMMARY):
     """The whole financial summary (subtotal, discount, tax, total, paid, remaining, status) is on ONE page."""
-    where = {k: pages_with(pages, k) for k in keys}
-    total_page = [i for i, p in enumerate(pages) if re.search(r"^TOTAL\b", p["text"], re.M)]
+    # The summary's labels are printed in capitals (text-transform), so they are compared without regard to case.
+    where = {k: [i for i, p in enumerate(pages) if k.lower() in p["text"].lower()] for k in keys}
+    total_page = [i for i, p in enumerate(pages) if re.search(r"\bTOTAL\b", p["text"])]
     return all(len(v) == 1 for v in where.values()) and len(total_page) == 1 and len({v[0] for v in where.values()} | {total_page[0]}) == 1
 
 def product_numbers(pages):
@@ -121,7 +123,7 @@ def headings_repeat(pages):
                 return False
     return True
 
-def inside_margins(pages, side_mm=14, top_mm=14, bottom_mm=7):
+def inside_margins(pages, side_mm=9.5, top_mm=8.5, bottom_mm=5):
     """No text outside the printable area; the content never reaches the footer zone."""
     for p in pages:
         if not p["words"]:
@@ -132,12 +134,12 @@ def inside_margins(pages, side_mm=14, top_mm=14, bottom_mm=7):
             return False
     return True
 
-def content_clear_of_footer(pages, footer_top_mm=15.5):
+def content_clear_of_footer(pages, footer_top_mm=21):
     """Apart from the footer line, nothing is printed in the bottom margin."""
     for p in pages:
         for w in p["words"]:
             if w["bottom"] > p["h"] - footer_top_mm * MM and w["top"] < p["h"] - 8 * MM:
-                if not re.match(r"^(Page|\d+|of|sur|INV-\d+)$", w["text"]):
+                if not re.match(r"^(Page|\d+|of|sur|INV-\d+|Thank|you|for|your|purchase\.|Merci|pour|votre|achat\.)$", w["text"]):
                     return False
     return True
 
@@ -210,7 +212,8 @@ with sync_playwright() as p:
     check(summary_together(pdf) and pages_with(pdf, "STATUS:") == [0] and every_product_once(pdf, 9), "4. summary stays whole on page 1 while the history flows on")
     history_pages = pages_with(pdf, "Paid:")
     first, later = history_pages[0], history_pages[1:]
-    check(first >= 1 and "PAYMENT HISTORY\n" in pdf[first]["text"] + "\n" and "(continued)" not in pdf[first]["text"].split("PAYMENT HISTORY")[1].split("\n")[0]
+    # (With the compact layout the history may start on page 1, under the summary; what matters is that its heading comes with its first entry.)
+    check("PAYMENT HISTORY\n" in pdf[first]["text"] + "\n" and "(continued)" not in pdf[first]["text"].split("PAYMENT HISTORY")[1].split("\n")[0]
           and bool(later) and all("PAYMENT HISTORY (continued)" in pdf[i]["text"] for i in later) and history_pages == list(range(first, len(pdf))),
           "4. the history starts with its heading and first entry together (page %d) and later pages repeat it as 'continued'" % (first + 1))
     check(numbering_ok(pdf) and continuation_ok(pdf), "4. header and 'Page i of N' present on every page")

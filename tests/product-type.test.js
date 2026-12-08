@@ -222,9 +222,9 @@ test("the live preview, the saved invoice and the printed invoice all show the t
   for (const p of [daldosol, faience, plainTile]) assert.equal(app.api.addToSale(p.id, "2", "box").ok, true);
 
   const preview = app.api.invoiceHtml(app.api.draftInvoice());   // what the page shows while the sale is being made
-  assert.match(preview, /<td>ACRA Beige \(45 × 45\)<div class="inv-sub">Dalle de sol<\/div><\/td>/);
-  assert.match(preview, /<td>ROZALIA Marfil \(30 × 90\)<div class="inv-sub">Faience<\/div><\/td>/);
-  assert.match(preview, /<td>ROZALIA Marfil Decor \(30 × 90\)<\/td>/, "no type: only the name, no empty line");
+  assert.match(preview, /<td>ACRA Beige \(45 × 45\)<div class="inv-sub">Dalle de sol(?:<span class="inv-sep"> · <\/span><span class="inv-cov">[^<]*<\/span>)?<\/div><\/td>/);
+  assert.match(preview, /<td>ROZALIA Marfil \(30 × 90\)<div class="inv-sub">Faience(?:<span class="inv-sep"> · <\/span><span class="inv-cov">[^<]*<\/span>)?<\/div><\/td>/);
+  assert.match(preview, /<td>ROZALIA Marfil Decor \(30 × 90\)(?:<div class="inv-sub"><span class="inv-cov">[^<]*<\/span><\/div>)?<\/td>/, "no type: only the name (and the coverage, when there is one), no empty line");
   assert.doesNotMatch(preview, /None|—/);
 
   const result = await app.api.commit((d) => app.api.applySale(d, app.api.getSale()));
@@ -235,9 +235,9 @@ test("the live preview, the saved invoice and the printed invoice all show the t
   // The saved invoice is what viewing, printing and the PDF use (window.print() prints this same markup).
   const saved = app.api.getInvoices().find((i) => i.invoiceNumber === invoice.invoiceNumber);
   const html = app.api.invoiceHtml(saved);
-  assert.match(html, /<td>ACRA Beige \(45 × 45\)<div class="inv-sub">Dalle de sol<\/div><\/td>/);
-  assert.match(html, /<td>ROZALIA Marfil \(30 × 90\)<div class="inv-sub">Faience<\/div><\/td>/);
-  assert.match(html, /<td>ROZALIA Marfil Decor \(30 × 90\)<\/td>/);
+  assert.match(html, /<td>ACRA Beige \(45 × 45\)<div class="inv-sub">Dalle de sol(?:<span class="inv-sep"> · <\/span><span class="inv-cov">[^<]*<\/span>)?<\/div><\/td>/);
+  assert.match(html, /<td>ROZALIA Marfil \(30 × 90\)<div class="inv-sub">Faience(?:<span class="inv-sep"> · <\/span><span class="inv-cov">[^<]*<\/span>)?<\/div><\/td>/);
+  assert.match(html, /<td>ROZALIA Marfil Decor \(30 × 90\)(?:<div class="inv-sub"><span class="inv-cov">[^<]*<\/span><\/div>)?<\/td>/);
   assert.doesNotMatch(html, /Dalle de sol — |— ACRA/, "the type is never before the name");
 });
 
@@ -250,7 +250,7 @@ test("a saved invoice keeps the type it was sold with, even if the product's typ
   await app.api.updateProduct(product.id, app.api.readProductForm().values);
   assert.equal(app.api.getProducts()[0].productType, "Faience");
   const saved = app.api.getInvoices().find((i) => i.invoiceNumber === invoice.invoiceNumber);
-  assert.match(app.api.invoiceHtml(saved), /<td>ACRA Beige \(45 × 45\)<div class="inv-sub">Dalle de sol<\/div><\/td>/);
+  assert.match(app.api.invoiceHtml(saved), /<td>ACRA Beige \(45 × 45\)<div class="inv-sub">Dalle de sol(?:<span class="inv-sep"> · <\/span><span class="inv-cov">[^<]*<\/span>)?<\/div><\/td>/);
   assert.doesNotMatch(app.api.invoiceHtml(saved), /Faience/);
 
   // A new sale of the same product uses the product's current type.
@@ -271,7 +271,7 @@ test("invoices saved before the field existed still load and print exactly as be
   const old = plain(app.api.getInvoices().find((i) => i.invoiceNumber === invoice.invoiceNumber));
   delete old.items[0].productType;
   const html = app.api.invoiceHtml(old);
-  assert.match(html, /<td>ACRA Beige \(45 × 45\)<\/td>/);
+  assert.match(html, /<td>ACRA Beige \(45 × 45\)(?:<div class="inv-sub"><span class="inv-cov">[^<]*<\/span><\/div>)?<\/td>/);
   assert.doesNotMatch(html, /Dalle de sol|None|<td>\s*—/);
   assert.equal(app.api.Validation.invoiceProblem(old), "", "an old invoice is still valid");
   assert.equal(app.api.Validation.invoiceProblem(invoice), "", "and so is one with the type");
@@ -281,7 +281,7 @@ test("invoices saved before the field existed still load and print exactly as be
   file.data.invoices = [old];
   await restored.api.importBackup(restored.file(JSON.stringify(file)));
   assert.equal(restored.api.getInvoices().length, 1);
-  assert.match(restored.api.invoiceHtml(restored.api.getInvoices()[0]), /<td>ACRA Beige \(45 × 45\)<\/td>/);
+  assert.match(restored.api.invoiceHtml(restored.api.getInvoices()[0]), /<td>ACRA Beige \(45 × 45\)(?:<div class="inv-sub"><span class="inv-cov">[^<]*<\/span><\/div>)?<\/td>/);
 });
 
 test("the type changes no price, stock, total or payment on the invoice", async () => {
@@ -306,8 +306,8 @@ test("the delivery and collection documents show the type too", async () => {
   const result = await app.api.commit((d) => app.api.applySale(d, app.api.getSale()));
   assert.equal(result.error, undefined, result.error);
   const saved = app.api.getInvoices()[0];
-  assert.match(app.api.collectionHtml(saved), /ACRA Beige \(45 × 45\)<div class="inv-sub">Dalle de sol<\/div>/);
-  assert.match(app.api.invoiceHtml(saved), /ACRA Beige \(45 × 45\)<div class="inv-sub">Dalle de sol<\/div>/);
+  assert.match(app.api.collectionHtml(saved), /ACRA Beige \(45 × 45\)<div class="inv-sub">Dalle de sol(?:<span class="inv-sep"> · <\/span><span class="inv-cov">[^<]*<\/span>)?<\/div>/);
+  assert.match(app.api.invoiceHtml(saved), /ACRA Beige \(45 × 45\)<div class="inv-sub">Dalle de sol(?:<span class="inv-sep"> · <\/span><span class="inv-cov">[^<]*<\/span>)?<\/div>/);
 });
 
 /* ---------- Names, French labels and the old spelling ---------- */
@@ -332,12 +332,12 @@ test("the invoice shows the type in the language of the app, under the name", as
   setLang(app, "fr");
   const fr = app.api.invoiceHtml(invoice);
   for (const [name, label] of [["ACRA Beige", "Dalle de sol"], ["ROZALIA", "Faïence"], ["Slab", "Pierre"], ["Gres", "Porcelaine"]]) {
-    assert.match(fr, new RegExp(`<td>${name} \\(45 × 45\\)<div class="inv-sub">${label}</div></td>`), `${name}: ${label}`);
+    assert.match(fr, new RegExp(`<td>${name} \\(45 × 45\\)<div class="inv-sub">${label}(?:<span class="inv-sep"> · </span><span class="inv-cov">[^<]*</span>)?</div></td>`), `${name}: ${label}`);
   }
   setLang(app, "en");
   const en = app.api.invoiceHtml(invoice);
-  assert.match(en, /<div class="inv-sub">Faience<\/div>/);
-  assert.match(en, /<div class="inv-sub">Rock<\/div>/);
+  assert.match(en, /<div class="inv-sub">Faience(?:<span class="inv-sep"> · <\/span><span class="inv-cov">[^<]*<\/span>)?<\/div>/);
+  assert.match(en, /<div class="inv-sub">Rock(?:<span class="inv-sep"> · <\/span><span class="inv-cov">[^<]*<\/span>)?<\/div>/);
 });
 
 test("the type line uses the very same class as the converted quantity, with no badge, box or icon", async () => {
@@ -345,9 +345,10 @@ test("the type line uses the very same class as the converted quantity, with no 
   const product = await addViaForm(app, { pName: "ACRA Beige", pTileSize: "45*45", pType: "DalleDeSol" });
   const html = app.api.invoiceHtml(await sell(app, [product]));
   const cell = html.match(/<tr><td>(ACRA Beige[^]*?)<\/td><td class="num">/)[1];
-  assert.equal(cell, 'ACRA Beige (45 × 45)<div class="inv-sub">Dalle de sol</div>');
+  assert.equal(cell, 'ACRA Beige (45 × 45)<div class="inv-sub">Dalle de sol<span class="inv-sep"> · </span><span class="inv-cov">1.44 m²/box</span></div>', "the type, then the coverage per box, on the same grey line");
   assert.match(html, /<td class="num">[^<]*<div class="inv-sub">[\d.,\s]+ m²<\/div>/, "the quantity detail is the same inv-sub block");
-  assert.doesNotMatch(cell, /badge|icon|<svg|<img|<span/);
+  assert.doesNotMatch(cell, /badge|icon|<svg|<img/);
+  assert.deepEqual([...cell.matchAll(/<span class="([^"]+)"/g)].map((m) => m[1]), ["inv-sep", "inv-cov"], "only the separator and the coverage are inside the line");
 });
 
 test("the old spellings Daldosol and DalleDeSol are read as Dalle de sol (DalleDeSol): products, backups and invoices saved before keep working", async () => {
@@ -387,7 +388,7 @@ test("the old spellings Daldosol and DalleDeSol are read as Dalle de sol (DalleD
   const invoice = plain(sold);
   invoice.items[0].productType = "Daldosol";
   assert.equal(again.api.Validation.invoiceProblem(invoice), "");
-  assert.match(again.api.invoiceHtml(invoice), /<div class="inv-sub">Dalle de sol<\/div>/);
+  assert.match(again.api.invoiceHtml(invoice), /<div class="inv-sub">Dalle de sol(?:<span class="inv-sep"> · <\/span><span class="inv-cov">[^<]*<\/span>)?<\/div>/);
   assert.doesNotMatch(again.api.invoiceHtml(invoice), /Daldosol/);
 });
 
@@ -424,7 +425,7 @@ test("the added types appear on the invoice line under the name in the app langu
     setLang(app, lang);
     const html = app.api.invoiceHtml(invoice);
     for (const [name, label] of [["Évier Inox", "Évier"], ["Colle Gris", "Ciment-colle"], ["Joint Blanc", "Pâte à joint"]]) {
-      assert.match(html, new RegExp(`<td>${name} \\(45 × 45\\)<div class="inv-sub">${label}</div></td>`), `${lang}: ${name}`);
+      assert.match(html, new RegExp(`<td>${name} \\(45 × 45\\)<div class="inv-sub">${label}(?:<span class="inv-sep"> · </span><span class="inv-cov">[^<]*</span>)?</div></td>`), `${lang}: ${name}`);
     }
   }
 
@@ -522,9 +523,9 @@ test("a Parquet product is sold with the existing calculation: type on the invoi
   assert.equal(app.api.getProducts().find((p) => p.id === control.id).stock, 8, "same deduction as without a type");
   for (const lang of ["en", "fr"]) {
     setLang(app, lang);
-    assert.match(app.api.invoiceHtml(invoice), /<td>Chêne Naturel<div class="inv-sub">Parquet<\/div><\/td>/, lang);
+    assert.match(app.api.invoiceHtml(invoice), /<td>Chêne Naturel<div class="inv-sub">Parquet(?:<span class="inv-sep"> · <\/span><span class="inv-cov">[^<]*<\/span>)?<\/div><\/td>/, lang);
   }
-  assert.match(app.api.invoiceHtml(invoice), /<td>Chêne Naturel Témoin<\/td>/, "no type: only the name");
+  assert.match(app.api.invoiceHtml(invoice), /<td>Chêne Naturel Témoin(?:<div class="inv-sub"><span class="inv-cov">[^<]*<\/span><\/div>)?<\/td>/, "no type: only the name (and the coverage, when there is one)");
   await app.api.exportBackup();
   const restored = await startedApp();
   await restored.api.importBackup(restored.file(await app.downloadedText()));

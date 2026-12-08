@@ -90,7 +90,7 @@ def run():
         logos = {"none": "", "square": page.evaluate(PNG_JS, [600, 600]), "wide": page.evaluate(PNG_JS, [4000, 300]),
                  "tall": page.evaluate(PNG_JS, [200, 2800]), "huge": page.evaluate(PNG_JS, [5000, 5000]), "tiny": page.evaluate(PNG_JS, [16, 16])}
         full = {**BIZ, "staff": PEOPLE}
-        pad = {"A4": 15, "A5": 10}   # page side margin in mm (the invoice's own padding)
+        pad = {"A4": 10, "A5": 10}   # page side margin in mm (the invoice's own padding)
 
         for paper, side in (("A4", 3), ("A5", 2.5)):
             print(f"--- {paper}")

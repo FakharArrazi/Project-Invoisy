@@ -69,11 +69,11 @@ test("print items: every product, payment and delivery is its own entry, and the
   const payments = Array.from({ length: 12 }, (_, i) => ({ amount: 100 + i, timestamp: new Date(Date.UTC(2026, 9, 1 + i, 9)).toISOString() }));
   const list = api.printItems(invoice({ items, payments }));
   const kinds = [...list.map((x) => x.kind)];   // copied: the app runs in its own vm realm
-  assert.deepEqual(kinds, ["block", "flow", "block", "flow", "block"], "header, product rows, summary, payment history, thank-you");
+  assert.deepEqual(kinds, ["block", "flow", "block", "flow"], "header, product rows, summary, payment history (the thank-you is in the footer of the last page, not an item)");
   assert.equal(list[1].entries.length, 25);
   assert.equal(list[3].entries.length, 12);
   assert.ok(list[2].html.includes("STATUS:") && list[2].html.includes("Remaining"), "the summary block holds the totals and the status");
-  assert.match(list[4].html, /Thank you for your purchase\./);
+  assert.ok(!list.some((x) => x.html && /Thank you/.test(x.html)), "no item carries the thank-you: it can never be pushed onto a page of its own");
   assert.ok(list[1].entries.every((row) => /^<tr>/.test(row)), "one table row per product");
   // a piece of the product table always carries the column headings
   assert.match(list[1].build(list[1].entries.slice(5, 7), true), /<thead>.*<th>Product<\/th>.*<tbody><tr>.*<\/tr><tr>.*<\/tr><\/tbody>/s);

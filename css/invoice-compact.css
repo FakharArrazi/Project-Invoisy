@@ -1,0 +1,72 @@
+/* ==========================================================================
+   Printed invoice - compact A4 layout (customer row, product rows, horizontal financial summary).
+
+   It applies to the invoice only (the preview pages and the printed pages are built from the same markup). The collection document and the
+   purchase print keep their own layout. It is loaded after rtl.css and written with logical properties (start / end), so it reads the
+   same way in Arabic as in English and French. Page size, margins and the footer are in style.css (.inv-sheets).
+   ========================================================================== */
+
+/* ---------- Header and customer row ---------- */
+
+.inv-sheets .inv-head { padding-bottom: 6px; }
+.inv-sheets .inv-staff { margin-top: 4px; }
+.inv-sheets .inv-address { margin-top: 3px; }
+
+/* Customer | builder / group | invoice number and date: ONE row, as tall as its tallest column (it used to be a stack of blocks). */
+.inv-meta-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 4mm; margin: 8px 0 8px; }
+.inv-meta-row .inv-party { flex: 1 1 0; min-width: 0; }
+.inv-meta-row .inv-party + .inv-party { padding-inline-start: 4mm; border-inline-start: 1px solid #d0d0d0; }
+.inv-meta-row .inv-party > .label { margin-bottom: 1px; font-size: 7.5pt; letter-spacing: 0.06em; text-transform: uppercase; }
+.inv-meta-row .inv-customer { overflow-wrap: anywhere; }
+.inv-meta-row .right { flex: none; max-width: 42%; overflow-wrap: anywhere; }
+.inv-meta-row .right .label { font-size: 7.5pt; letter-spacing: 0.06em; text-transform: uppercase; }
+
+/* ---------- Product table ---------- */
+
+.inv-sheets .inv-table th { padding: 3px 4px; }
+.inv-sheets .inv-table td { padding: 2px 4px; line-height: 1.25; }
+.inv-sheets .inv-table td .inv-sub { line-height: 1.2; }
+/* The coverage per box is part of the grey line under the name; it stays whole when the line wraps. */
+.inv-cov { white-space: nowrap; }
+
+/* ---------- Financial summary: one horizontal row of figures ---------- */
+
+/* The summary markup is the table it always was (label cell, value cell, one row per figure, so every figure and its calculation are
+   untouched); here each row becomes a figure with its label over its value, and the figures sit side by side. It is drawn like the rest
+   of the invoice: one black rule above (the rule under the header), small grey capital labels (the "CUSTOMER" / "INVOICE" labels),
+   hairline dividers (the lines between product rows), no boxes, no tones, no colours. When the figures do not fit on one line (a long
+   amount, the centimes display, debt carried forward) the row wraps onto a second line, never into overflow. */
+html .inv-summary { display: flex; flex-wrap: wrap; align-items: stretch; gap: 4px 0; margin-top: 8px; border-top: 1px solid #000; }
+html .inv-summary .inv-totals { display: block; flex: 1 1 auto; min-width: 0; width: auto; margin: 0; border-collapse: separate; }
+html .inv-summary .inv-totals tbody { display: flex; flex-wrap: wrap; }
+html .inv-summary .inv-totals tr { display: flex; flex: 0 1 auto; flex-direction: column; justify-content: space-between; gap: 2px; min-width: 20mm; margin-top: -1px; padding: 5px 10px 4px; border-top: 1px solid transparent; break-inside: avoid; }
+html .inv-summary .inv-totals tr:first-child { padding-inline-start: 4px; }
+html .inv-summary .inv-totals tr + tr { border-inline-start: 1px solid #d0d0d0; }
+html .inv-summary .inv-totals td { display: block; padding: 0; border: 0; }
+html .inv-summary .inv-totals td:first-child { font-size: 7.5pt; line-height: 1.2; letter-spacing: 0.06em; text-transform: uppercase; color: #555; font-weight: 400; }
+html .inv-summary .inv-totals td:last-child { font-size: 10pt; font-weight: 400; line-height: 1.25; text-align: start; white-space: nowrap; }
+html[data-currency-unit="centimes"] .inv-summary .inv-totals td:last-child { white-space: normal; overflow-wrap: break-word; }
+
+/* The total is the larger bold figure; what is still owed is the same size, under a heavy rule (the header's own heavy rule), so the two
+   are never confused with each other or with what was paid, in colour or in black and white. */
+html .inv-summary .inv-totals .grand td { padding: 0; border-top: 0; }
+html .inv-summary .inv-totals .grand td:first-child { color: #000; font-weight: 700; font-size: 7.5pt; }
+html .inv-summary .inv-totals .grand td:last-child { font-size: 12pt; font-weight: 700; }
+html .inv-summary .inv-totals .due { border-top: 3px solid #000; padding-top: 3px; }
+html .inv-summary .inv-totals .due td:first-child { color: #000; font-weight: 700; }
+html .inv-summary .inv-totals .due td:last-child { font-size: 12pt; font-weight: 700; }
+/* Money owed back to the customer: the same rule, dashed, so it is not read as the balance. */
+html .inv-summary .inv-totals .due.refund { border-top-style: dashed; }
+html .inv-summary .inv-totals .refund td { border-top: 0; }
+
+/* The payment status ends the row: letter-spaced capitals like the "INVOICE" title, no frame. */
+html .inv-summary .inv-status { display: flex; flex: 1 0 auto; align-items: flex-end; justify-content: flex-end; margin: 0; padding: 0 0 4px 8px; text-align: end; white-space: nowrap; }
+html .inv-summary .inv-status span { padding: 0; border: 0; background: none; color: #000; font-size: 8pt; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+
+/* ---------- Sections under the products: less air between them ---------- */
+
+.inv-sheets .inv-carried, .inv-sheets .inv-delivery { margin-top: 8px; }
+.inv-sheets .inv-payments { margin-top: 10px; padding-top: 6px; }
+.inv-sheets .inv-payments h3 { margin-bottom: 3px; }
+.inv-sheets .inv-pay { padding: 2px 0; font-size: 10pt; }
+.inv-sheets .inv-delivery-status { margin-top: 6px; }

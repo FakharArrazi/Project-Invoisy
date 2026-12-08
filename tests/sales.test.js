@@ -177,7 +177,7 @@ test("Boston Gray: 25 m² requested -> 18 boxes leave the stock, the 25.92 m² t
   // what the invoice shows (live preview, then the saved invoice, then the page that is printed): the boxes supplied, the m² they
   // contain, the configured price per m² (never a price per box) and the total of the area really supplied
   const shows = (html, label) => {
-    assert.match(html, /<td>Boston Gray \(60 × 60\)<\/td>/, label);
+    assert.match(html, /<td>Boston Gray \(60 × 60\)<div class="inv-sub"><span class="inv-cov">1\.44 m²\/box<\/span><\/div><\/td>/, label);   // the name, and its coverage per box under it
     assert.match(html, /<td class="num">18 Boxes<div class="inv-sub">25\.92 m²<\/div><\/td>/, label);          // supplied boxes and the area they contain
     assert.match(html, /<td class="num">1,700 <span class="inv-unit">\/ m²<\/span><\/td>/, label);               // the configured price per m²
     assert.match(html, /<td class="num">44,064<\/td>/, label);

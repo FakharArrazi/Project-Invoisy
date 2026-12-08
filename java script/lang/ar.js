@@ -275,6 +275,7 @@ I18n.register("ar", "العربية", {
   "inv.history": "سجل الدفعات",
   "inv.paidLine": "المدفوع: {amount}",
   "inv.noPayments": "لا توجد دفعات بعد.",
+  "inv.coverage": "{n} م²/كرتونة",
   "inv.thanks": "شكرًا لشرائكم.",
 
   // ----- Settings -----

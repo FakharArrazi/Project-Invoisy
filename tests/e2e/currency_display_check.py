@@ -78,9 +78,19 @@ def print_layout(page, paper):
             const cells = [...tr.children];
             cells.forEach((c, i) => {
               if (c.scrollWidth > c.clientWidth + 1) overflow.push('page ' + (p + 1) + ': "' + c.textContent.trim().slice(0, 30) + '" is wider than its cell');
-              if (i > 0 && rect(cells[i - 1]).right > rect(c).left + 1) overlaps.push('page ' + (p + 1) + ': "' + cells[i - 1].textContent.trim().slice(0, 20) + '" overlaps "' + c.textContent.trim().slice(0, 20) + '"');
+              // The summary's rows are blocks with the label over the value: their cells are stacked, not side by side.
+              const stacked = getComputedStyle(tr).flexDirection === 'column' && getComputedStyle(tr).display === 'flex';
+              if (i > 0 && stacked && rect(cells[i - 1]).bottom > rect(c).top + 1) overlaps.push('page ' + (p + 1) + ': \"' + cells[i - 1].textContent.trim().slice(0, 20) + '\" sits on \"' + c.textContent.trim().slice(0, 20) + '\"');
+              if (i > 0 && !stacked && rect(cells[i - 1]).right > rect(c).left + 1) overlaps.push('page ' + (p + 1) + ': "' + cells[i - 1].textContent.trim().slice(0, 20) + '" overlaps "' + c.textContent.trim().slice(0, 20) + '"');
             });
           });
+        });
+        // The summary's blocks sit side by side (and wrap onto a second line): no two of them may overlap, none may leave the page body.
+        const blocks = [...pg.querySelectorAll('.inv-summary .inv-totals tr')];
+        blocks.forEach((x, i) => {
+          const r = rect(x);
+          if (r.right > b.right + 1 || r.left < b.left - 1) overflow.push('page ' + (p + 1) + ': a summary block leaves the page body');
+          blocks.slice(i + 1).forEach((y) => { const q = rect(y); if (r.left < q.right - 1 && q.left < r.right - 1 && r.top < q.bottom - 1 && q.top < r.bottom - 1) overlaps.push('page ' + (p + 1) + ': summary blocks overlap'); });
         });
         if (pg.scrollWidth > pg.clientWidth + 1) overflow.push('page ' + (p + 1) + ' scrolls sideways');
       });

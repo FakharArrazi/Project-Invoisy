@@ -245,8 +245,8 @@ try:
         if "John" in by_text:
             centre = (by_text["John"]["x0"] + by_text["John"]["x1"]) / 2
             check(abs(centre - pg["w"] / 2) < 1.0, f"John is in the middle of the sheet ({centre:.1f}pt vs {pg['w'] / 2:.1f}pt)")
-            check(abs(by_text["INV-000099"]["x0"] - 15 * MM) < 1.5, "the invoice number starts at the left margin")
-            check(abs(max(w["x1"] for w in foot) - (pg["w"] - 15 * MM)) < 1.5, "the page number ends at the right margin")
+            check(abs(by_text["INV-000099"]["x0"] - 10 * MM) < 1.5, "the invoice number starts at the left margin")
+            check(abs(max(w["x1"] for w in foot) - (pg["w"] - 10 * MM)) < 1.5, "the page number ends at the right margin")
         check("Page 1 of 1" in pg["text"], "page numbering is unchanged ('Page 1 of 1')")
 
         # preview == print
@@ -274,7 +274,7 @@ try:
         pdf = print_pdf(page, "empty")
         foot = footer_words(pdf[0])
         check(sorted(w["text"] for w in foot) == sorted(["INV-000099", "Page", "1", "of", "1"]), "empty seller: the footer is just the number and the page number: " + " ".join(w["text"] for w in foot))
-        check(abs(min(w["x0"] for w in foot) - 15 * MM) < 1.5 and abs(max(w["x1"] for w in foot) - (pdf[0]["w"] - 15 * MM)) < 1.5, "empty seller: the other two stay at the two margins")
+        check(abs(min(w["x0"] for w in foot) - 10 * MM) < 1.5 and abs(max(w["x1"] for w in foot) - (pdf[0]["w"] - 10 * MM)) < 1.5, "empty seller: the other two stay at the two margins")
 
         # very long
         for label, name in [("long, with spaces", "Mohamed Abderrahmane Boukhalfa Ben Abdelkader El Hadj Mustapha Ould Sidi Ahmed Zerr"), ("one long word", "W" * 80)]:
@@ -285,8 +285,8 @@ try:
             nums = [w for w in foot if w["text"] == "INV-000099"]
             pages_w = [w for w in foot if w["text"] in ("Page", "1", "of")]
             name_w = [w for w in foot if w not in nums and w not in pages_w]
-            check(len(nums) == 1 and nums[0]["x0"] < 15 * MM + 2, f"{label}: the invoice number stays at the left margin")
-            check(pages_w and max(w["x1"] for w in pages_w) > pg["w"] - 15 * MM - 2, f"{label}: the page number stays at the right margin")
+            check(len(nums) == 1 and nums[0]["x0"] < 10 * MM + 2, f"{label}: the invoice number stays at the left margin")
+            check(pages_w and max(w["x1"] for w in pages_w) > pg["w"] - 10 * MM - 2, f"{label}: the page number stays at the right margin")
             check(name_w and min(w["x0"] for w in name_w) > nums[0]["x1"] + 2 and max(w["x1"] for w in name_w) < min(w["x0"] for w in pages_w) - 2, f"{label}: the name sits between them without touching either")
             check(name_w and abs((min(w["x0"] for w in name_w) + max(w["x1"] for w in name_w)) / 2 - pg["w"] / 2) < 6, f"{label}: and stays centred on the sheet")
             check(len({round(w["bottom"]) for w in name_w}) <= 2, f"{label}: at most two lines")

@@ -155,8 +155,26 @@ function sellerNameOf(record) {
 // name, a labelled line is added below the first customer's details.
 function customerBlockHtml(inv, cust) {
   const second = secondCustomerName(inv);
-  return `<div><div class="label">${esc(t("inv.customer"))}</div><div class="inv-customer">${esc(customerLabel(cust.name))}${cust.phone ? "\n" + esc(ltr(cust.phone)) : ""}${cust.address ? "\n" + esc(cust.address) : ""}</div>` +
+  return `<div><div class="label">${esc(t("inv.customer"))}</div>${customerLinesHtml(cust)}` +
     (second ? `<div class="label inv-second-label">${esc(t("inv.secondCustomer"))}</div><div class="inv-customer">${esc(second)}</div>` : "") + `</div>`;
+}
+
+// The customer's lines (name, phone, address), one per line. Shared by every document that prints a customer.
+function customerLinesHtml(cust) {
+  return `<div class="inv-customer">${esc(customerLabel(cust.name))}${cust.phone ? "\n" + esc(ltr(cust.phone)) : ""}${cust.address ? "\n" + esc(cust.address) : ""}</div>`;
+}
+
+// The printed invoice's customer row: the customer, the optional builder / group beside it (not under it), and the invoice number and
+// date on the right, all in ONE row that is only as tall as its tallest column. Nothing is printed for a builder that is not there.
+// A long name wraps inside its own column (css/invoice-compact.css), never into the next one.
+function invoiceMetaHtml(inv, cust) {
+  const second = secondCustomerName(inv);
+  const party = (label, body) => `<div class="inv-party"><div class="label">${esc(label)}</div>${body}</div>`;
+  return `<div class="inv-meta inv-meta-row">
+      ${party(t("inv.customer"), customerLinesHtml(cust))}
+      ${second ? party(t("inv.secondCustomer"), `<div class="inv-customer">${esc(second)}</div>`) : ""}
+      <div class="right"><div><span class="label">${esc(t("inv.number"))}</span> ${esc(inv.invoiceNumber)}</div><div><span class="label">${esc(t("inv.date"))}</span> ${esc(formatDateTime(inv.date))}</div></div>
+    </div>`;
 }
 
 // The phone line of a business header (an invoice, a collection document). One number, or the single number older invoices have,
@@ -283,6 +301,28 @@ function invoiceItemTypeHtml(item) {
   if (isCustomItem(item)) return item.note ? `<div class="inv-sub">${esc(item.note)}</div>` : "";
   const label = productTypeLabel(item.productType);
   return label ? `<div class="inv-sub">${esc(label)}</div>` : "";
+}
+
+// Coverage per box as a line prints it ("1.44 m²/box"). Only a real value prints: a number above zero. A product without coverage (a sink, a
+// seat, an adhesive) gets "" - no label, no zero, no dash. Up to three decimals, because a box of 90 x 45 tiles covers 1.215 m² and
+// rounding that to two would print a coverage the product does not have. It is the coverage of ONE box, never the area of the quantity sold.
+const coverageFormatters = {};
+function coverageLabel(coveragePerBox) {
+  const n = Number(coveragePerBox);
+  if (coveragePerBox == null || coveragePerBox === "" || !Number.isFinite(n) || n <= 0) return "";
+  const locale = I18n.locale();
+  const formatter = coverageFormatters[locale] || (coverageFormatters[locale] = new Intl.NumberFormat(locale, { maximumFractionDigits: 3 }));
+  return t("inv.coverage", { n: ltr(formatter.format(n).replace(/\u202f/g, "\u00a0")) });
+}
+
+// What goes on the small grey line under a product's name: its type and its coverage per box, side by side on the ONE line (so a tile
+// line is no taller than it was with its type alone). Without a coverage this is exactly the type line; without either it is "".
+function invoiceItemSubHtml(item) {
+  if (isCustomItem(item)) return invoiceItemTypeHtml(item);
+  const coverage = coverageLabel(item.coveragePerBox);
+  if (!coverage) return invoiceItemTypeHtml(item);
+  const type = productTypeLabel(item.productType);
+  return `<div class="inv-sub">${type ? `${esc(type)}<span class="inv-sep"> · </span>` : ""}<span class="inv-cov">${esc(coverage)}</span></div>`;
 }
 
 // "10 Boxes", "2.5 m²": a quantity with the unit it is counted in.
@@ -3834,7 +3874,7 @@ function invoiceParts(inv) {
         const toCollect = left && left.remaining > 0
           ? `<div class="inv-sub inv-open">${esc(t("inv.deliveredOf", { delivered: qtyText(left.delivered, i.sellingUnit), remaining: qtyText(left.remaining, i.sellingUnit) }))}</div>`
           : "";
-        return `<tr><td>${esc(invoiceItemLabel(i))}${invoiceItemTypeHtml(i)}</td><td class="num">${num(i.qty)}${i.sellingUnit ? ` ${esc(unitLabel(i.sellingUnit, i.qty))}` : ""}${inPriceUnit}${toCollect}</td><td class="num">${amt(shown.price)}${shown.unit ? ` <span class="inv-unit">/ ${esc(unitLabel(shown.unit))}</span>` : ""}</td><td class="num">${amt(i.total != null ? i.total : Calc.calculateLineTotal(i.qty, i.unitPrice))}</td></tr>`;
+        return `<tr><td>${esc(invoiceItemLabel(i))}${invoiceItemSubHtml(i)}</td><td class="num">${num(i.qty)}${i.sellingUnit ? ` ${esc(unitLabel(i.sellingUnit, i.qty))}` : ""}${inPriceUnit}${toCollect}</td><td class="num">${amt(shown.price)}${shown.unit ? ` <span class="inv-unit">/ ${esc(unitLabel(shown.unit))}</span>` : ""}</td><td class="num">${amt(i.total != null ? i.total : Calc.calculateLineTotal(i.qty, i.unitPrice))}</td></tr>`;
       })
     : [`<tr><td colspan="4" class="none">${esc(t("inv.noItems"))}</td></tr>`];   // one row per product: a row is never split between two printed pages
 
@@ -3936,10 +3976,7 @@ function invoiceParts(inv) {
 
   return {
     head: invoiceHeadHtml(biz, state.settings.logo),
-    meta: `<div class="inv-meta">
-      ${customerBlockHtml(inv, cust)}
-      <div class="right"><div><span class="label">${esc(t("inv.number"))}</span> ${esc(inv.invoiceNumber)}</div><div><span class="label">${esc(t("inv.date"))}</span> ${esc(formatDateTime(inv.date))}</div></div>
-    </div>`,
+    meta: invoiceMetaHtml(inv, cust),
     thead: `<thead><tr><th>${esc(t("inv.product"))}</th><th class="num">${esc(t("inv.qty"))}</th><th class="num">${esc(t("inv.price", { currency: cur }))}</th><th class="num">${esc(t("inv.lineTotal", { currency: cur }))}</th></tr></thead>`,
     cancelBanner,
     rows,
@@ -4010,7 +4047,8 @@ function printItems(inv) {
   for (const section of [p.payments, p.refunds, p.deliveries]) {
     if (section) items.push({ kind: "flow", lead: section.lead, entries: section.entries, build: (entries, continued) => invoiceSectionHtml(section, entries, continued) });
   }
-  items.push({ kind: "block", html: p.thanks });
+  // The thank-you is NOT an item: it is printed in the footer of the last page (invoiceFooterHtml), in space every page keeps free,
+  // so it can never be pushed onto a page of its own.
   return items;
 }
 
@@ -4027,11 +4065,13 @@ function clearPrintPages() {
 // The bottom line of a page: the invoice number on the left, the seller's name in the middle, the page number on the right.
 // All three are always present (the middle one is empty without a seller), so the grid in css/style.css keeps the name in
 // the middle of the sheet, not merely in the space left between the other two. The preview and the print use this same function.
+// The last page also carries the thank-you, centred just above this line.
 function invoiceFooterHtml(inv, page, total) {
   const seller = sellerNameOf(inv);
-  return `<div class="inv-page-foot"><span class="foot-number">${esc(inv.invoiceNumber)}</span>` +
+  const thanks = page === total ? `<div class="inv-foot-thanks">${esc(t("inv.thanks"))}</div>` : "";
+  return `<div class="inv-page-bottom">${thanks}<div class="inv-page-foot"><span class="foot-number">${esc(inv.invoiceNumber)}</span>` +
     `<span class="foot-seller" dir="auto"${seller ? ` title="${esc(seller)}"` : ""}>${esc(seller)}</span>` +
-    `<span class="foot-page">${esc(t("inv.pageOf", { page, total }))}</span></div>`;
+    `<span class="foot-page">${esc(t("inv.pageOf", { page, total }))}</span></div></div>`;
 }
 
 // Runs just before the browser prints (the Print button, Ctrl+P, the browser menu). Anything that goes wrong leaves the

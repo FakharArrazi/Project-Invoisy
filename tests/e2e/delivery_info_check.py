@@ -134,7 +134,7 @@ with sync_playwright() as p:
         check(len(pages) == 1, f"{paper}: one page ({len(pages)})")
         check("DELIVERY" in full and "Karim Benali" in full and "0550 12 34 56" in full, f"{paper}: delivery section printed")
         check(re.search(r"Delivery fee\s*500", full) is not None, f"{paper}: delivery fee line in the summary")
-        check(re.search(r"TOTAL\s*10,500", full) is not None, f"{paper}: final total 10,500 printed")
+        check(re.search(r"TOTAL[\s\S]{0,120}?10,500", full) is not None, f"{paper}: final total 10,500 printed")
         i_tax, i_sec, i_total = full.find("Tax"), full.find("DELIVERY"), full.find("TOTAL")
         check(0 < i_tax and i_sec > 0 and i_total > i_sec, f"{paper}: order is products, delivery section, summary")
 
