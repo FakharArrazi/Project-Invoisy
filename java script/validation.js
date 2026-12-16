@@ -592,6 +592,7 @@
       sellingPrices: priceList,
       stockUnit,
       purchasePrice: hasCost ? Number(raw.purchasePrice) : null,
+      ...(Number(raw.lowStockThreshold) >= 0 && String(raw.lowStockThreshold ?? "") !== "" ? { lowStockThreshold: Number(raw.lowStockThreshold) } : {}),
       stock: Number.isFinite(stock) && stock >= 0 ? Calc.cleanNumber(stock) : 0,
     };
   }
@@ -730,6 +731,9 @@
       }
     }
 
+    const limitRaw = String(get("lowStockThreshold") ?? "").trim();
+    if (limitRaw !== "" && !(Number(limitRaw) >= 0 && Number.isFinite(Number(limitRaw)))) return fail("lowStockThreshold", t("product.badThreshold"));
+
     const sku = get("sku");
     const values = {
       name,
@@ -743,6 +747,7 @@
       ...Calc.priceFields(prices),   // sellingPrices, plus sellingPrice / priceUnit as the first entry
       stockUnit,
       purchasePrice: costRaw === "" ? null : cost,
+      lowStockThreshold: limitRaw === "" ? null : Number(limitRaw),
       stock,
     };
 

@@ -75,6 +75,10 @@ function esc(value) {
 }
 
 function money(amount, currency) {
+  return plainMoney(displayAmount(amount), displayCurrency(currency));
+}
+
+function plainMoney(amount, currency) {
   // An amount reads left to right in every language ("1,152.5 DA"), also inside Arabic text.
   return ltr(numberFormat.format(amount) + " " + (currency || state.settings.currency));
 }
@@ -103,7 +107,7 @@ function displayCurrency(currency) {
 
 // An amount of money as it reads on an invoice, in the chosen unit: "1,500 DA" or "150,000 centimes".
 function invoiceMoney(amount, currency) {
-  return money(displayAmount(amount), displayCurrency(currency));
+  return money(amount, currency);
 }
 
 function formatDate(iso) {
@@ -2092,6 +2096,7 @@ function clearSale() {
   $("deliveryPhone").value = "";
   $("deliveryFee").value = "";
   $("amountPaid").value = "";
+  $("saleReceiver").value = "";
   $("discountType").value = "amount";
   showError("saleError", "");
   showError("addError", "");
@@ -2219,7 +2224,7 @@ function buildInvoiceData(sale, invoiceNumber, dateIso, data = state) {
     discount: totals.discount,
     tax: totals.tax,
     total: totals.total,
-    payments: paid > 0 ? [{ amount: paid, timestamp: dateIso }] : [],
+    payments: paid > 0 ? [{ amount: paid, timestamp: dateIso, ...(String(sale.receivedBy || "").trim() ? { receivedBy: String(sale.receivedBy).trim() } : {}) }] : [],
     discountPercent: sale.discountType === "percent" ? toNumber(sale.discountValue) : null,
     currency: s.currency,
     business: Validation.businessSnapshot(s),
@@ -2462,7 +2467,8 @@ async function deleteInvoice(id) {
 }
 
 // Adds a cash payment (current date/time) to a saved invoice. Items and stock are never touched.
-async function addPayment(id, rawAmount) {
+async function addPayment(id, rawAmount, rawReceiver) {
+  const receivedBy = String(rawReceiver || "").trim();
   const inv = state.invoices.find((i) => i.id === id);
   if (!inv) return { error: t("pay.notFound") };
   const { remaining, transferredOut } = paymentInfo(inv);
@@ -2477,7 +2483,7 @@ async function addPayment(id, rawAmount) {
     const target = d.invoices.find((i) => i.id === id);
     if (!target) return { error: t("pay.notFound") };
     if (round2(amount) > Validation.paymentSummary(target, d.debtTransfers).remaining) return { error: t("pay.tooMuch") };
-    target.payments.push({ amount: round2(amount), timestamp: new Date().toISOString() });
+    target.payments.push({ amount: round2(amount), timestamp: new Date().toISOString(), ...(receivedBy ? { receivedBy } : {}) });
   });
   // A payment may lower what can still be carried onto the sale on screen.
   if (!saved.error) onDebtDataChanged();
@@ -2648,6 +2654,7 @@ function loadSaleIntoForm(sale) {
   $("deliveryPhone").value = delivery.phone;
   $("deliveryFee").value = delivery.fee;
   $("amountPaid").value = sale.paidValue;
+  $("saleReceiver").value = sale.receivedBy || "";
   $("sellerName").value = sale.sellerName || "";
   sellerDirty = false;
   showSellerLock();
@@ -2829,7 +2836,7 @@ function planInvoiceRollback(d, invoiceId, options = {}) {
     status: Validation.paymentDetail(inv, transfers).cls,
     total: toNumber(inv.total), paid: Validation.paidTotal(inv), alreadyRefunded: Validation.refundedTotal(inv), refund,
     ...(deliveryFee > 0 ? { deliveryFee } : {}),
-    payments: (Array.isArray(inv.payments) ? inv.payments : []).map((p) => ({ amount: p.amount, timestamp: p.timestamp })),
+    payments: (Array.isArray(inv.payments) ? inv.payments : []).map((p) => ({ ...p })),
     items: inv.items.map((item) => ({ name: invoiceItemLabel(item), qty: item.qty, unit: isCustomItem(item) ? item.unit : item.sellingUnit || null, ...(isCustomItem(item) ? { custom: true } : {}) })),
     stock,
     ...(notRestored.length ? { notRestored } : {}),
@@ -3331,6 +3338,7 @@ function viewInvoice(id) {
   if (!inv) return;
   state.previewInvoice = inv;
   $("payAmount").value = "";
+  $("payReceiver").value = "";
   showError("payError", "");
   $("collectNote").value = "";
   showError("collectError", "");
@@ -3510,9 +3518,11 @@ function onLogoSizeChange() {
   return flushLogoSize();
 }
 
-function stockBadge(stock) {
+const lowLimit = (p) => (p.lowStockThreshold != null ? p.lowStockThreshold : LOW_STOCK);
+
+function stockBadge(stock, limit = LOW_STOCK) {
   if (stock <= 0) return ` <span class="badge out">${esc(t("stock.out"))}</span>`;
-  if (stock <= LOW_STOCK) return ` <span class="badge low">${esc(t("stock.low"))}</span>`;
+  if (stock <= limit) return ` <span class="badge low">${esc(t("stock.low"))}</span>`;
   return "";
 }
 
@@ -3557,11 +3567,11 @@ const resultsWindow = { query: null, shown: RESULTS_FIRST };
 function resultRowHtml(shelf) {
   const p = stockShown(shelf);   // while an invoice is edited, what it already holds is available again
   const meta = [productDetails(p), p.sku, p.category].filter(Boolean).join(", ");
-  const stock = esc(p.stock <= 0 ? t("stock.out") : p.stock <= LOW_STOCK ? t("stock.lowN", { n: stockLabel(p) }) : t("stock.n", { n: stockLabel(p) }));
+  const stock = esc(p.stock <= 0 ? t("stock.out") : p.stock <= lowLimit(p) ? t("stock.lowN", { n: stockLabel(p) }) : t("stock.n", { n: stockLabel(p) }));
   return `<div class="result" role="option" data-id="${esc(p.id)}" aria-selected="${p.id === state.selectedId}">` +
     `<div><div>${esc(productLabel(p))}</div>${meta ? `<div class="meta">${esc(meta)}</div>` : ""}</div>` +
     `<div class="price">${esc(priceLabel(p))}</div>` +
-    `<div class="stock${p.stock <= 0 ? " out" : p.stock <= LOW_STOCK ? " low" : ""}">${stock}</div></div>`;
+    `<div class="stock${p.stock <= 0 ? " out" : p.stock <= lowLimit(p) ? " low" : ""}">${stock}</div></div>`;
 }
 
 // The picker was scrolled near its end: draw the next matches.
@@ -3580,7 +3590,7 @@ function renderSelected() {
     ? `<strong>${esc(productLabel(p))}</strong>` +
       (productDetails(p) ? `<span>${esc(productDetails(p))}</span>` : "") +
       (p.stock > 0 ? `<span>${esc(t("stock.n", { n: stockLabel(p) }))}</span>` : `<span class="out">${esc(t("stock.out"))}</span>`) +
-      (p.stock > 0 && p.stock <= LOW_STOCK ? `<span class="low">${esc(t("stock.low"))}</span>` : "") +
+      (p.stock > 0 && p.stock <= lowLimit(p) ? `<span class="low">${esc(t("stock.low"))}</span>` : "") +
       `<span>${esc(t("selected.price", { price: priceLabel(p) }))}</span>` +
       boxPriceNote(p) +
       purchaseInfo(p)
@@ -3640,9 +3650,9 @@ function unitOptions(selected, product) {
 // "DA/m²", "DA/piece", "DA/box": what the unit price typed on a sale line is for: the unit the product is priced in,
 // which is not always the unit it is sold in.
 function linePriceUnit(item) {
-  if (isCustomItem(item)) return t("sell.priceUnit", { currency: state.settings.currency, unit: item.unit || "" });   // the unit as typed
+  if (isCustomItem(item)) return t("sell.priceUnit", { currency: displayCurrency(), unit: item.unit || "" });   // the unit as typed
   const unit = unitLabel(item.priceUnit || item.sellingUnit, 1).toLowerCase();
-  return t("sell.priceUnit", { currency: state.settings.currency, unit });
+  return t("sell.priceUnit", { currency: displayCurrency(), unit });
 }
 
 // Shows the product's own price and unit from Stock under the price input: "Product price: 1,150 DA / m²".
@@ -3657,7 +3667,7 @@ function priceNote(item) {
     const same = priced.priceUnit === item.priceUnit && round2(priced.basePrice) === round2(item.unitPrice);
     return same || priced.legacy ? "" : t("edit.savedPriceNote", { price: money(priced.basePrice), priceUnit: unitLabel(priced.priceUnit) });
   }
-  if (item.priceOverridden) return t("sell.customPrice", { price: `${numberFormat.format(item.listPrice)} ${linePriceUnit(item)}` });
+  if (item.priceOverridden) return t("sell.customPrice", { price: `${numberFormat.format(displayAmount(item.listPrice))} ${linePriceUnit(item)}` });
   if (priced.legacy) return "";
   return t("sell.priceNote", { price: money(priced.basePrice), priceUnit: unitLabel(priced.priceUnit) });
 }
@@ -3855,7 +3865,7 @@ function invoiceParts(inv) {
   const cust = inv.customer || { name: WALK_IN, phone: "", address: "" };
   const num = (n) => numberFormat.format(toNumber(n));
   const amt = (n) => numberFormat.format(displayAmount(n));
-  const cash = (n) => money(displayAmount(n), cur);
+  const cash = (n) => plainMoney(displayAmount(n), cur);
   const pct = (p) => (p ? ` (${numberFormat.format(p)}%)` : "");
 
   // Goods sold in several deliveries: each line shows what was handed over and what is still to collect. The quantity,
@@ -3940,7 +3950,7 @@ function invoiceParts(inv) {
     ? {
         cls: "inv-payments", lead: "", title: t("inv.history"),
         entries: pay.payments.length
-          ? pay.payments.map((p) => `<div class="inv-pay"><span class="when">${esc(formatDateTime(p.timestamp))}</span><span>${esc(t("inv.paidLine", { amount: cash(p.amount) }))}</span></div>`)
+          ? pay.payments.map((p) => `<div class="inv-pay"><span class="when">${esc(formatDateTime(p.timestamp))}</span><span>${esc(t("inv.paidLine", { amount: cash(p.amount) }))}${p.receivedBy ? " — " + esc(p.receivedBy) : ""}</span></div>`)
           : [`<div class="inv-pay"><span class="when">${esc(t("inv.noPayments"))}</span></div>`],
       }
     : null;
@@ -4213,7 +4223,7 @@ function renderPayBox() {
   $("payCancelRow").hidden = !cancelled;
   $("payCancelRow").textContent = cancelled ? t("inv.cancelledBanner") + " " + t("inv.cancelledOn", { date: formatDateTime(inv.cancellation.at), refund: money(toNumber(inv.cancellation.refund), cur) }) : "";
   $("refundForm").hidden = !(info.refundDue > 0);
-  $("refundAmount").placeholder = info.refundDue > 0 ? t("pay.max", { n: numberFormat.format(info.refundDue) }) : "";
+  $("refundAmount").placeholder = info.refundDue > 0 ? t("pay.max", { n: numberFormat.format(displayAmount(info.refundDue)) }) : "";
   // How the payments on this invoice are shared with the debt it carries (oldest debt first), and where its own balance went.
   const breakdown = Validation.carriedBreakdown(inv);
   $("payCarriedRow").hidden = !(info.carried > 0);
@@ -4224,7 +4234,7 @@ function renderPayBox() {
   $("payBtn").disabled = full;
   $("payAmount").placeholder = full
     ? t(info.cls === "transferred" ? "pay.carriedTo" : cancelled ? "pay.cancelled" : "pay.fullyPaid", { numbers: carriedToNumbers(inv) })
-    : t("pay.max", { n: numberFormat.format(info.remaining) });
+    : t("pay.max", { n: numberFormat.format(displayAmount(info.remaining)) });
 }
 
 // Box above a saved invoice that was sold in several deliveries: payment and delivery status side by side (never mixed),
@@ -4354,7 +4364,7 @@ function stockRowHtml(p, number) {
     `<td class="stock-size">${size ? esc(size) : none}</td>` +
     `<td class="stock-maker">${p.manufacturer ? esc(p.manufacturer) : none}</td>` +
     `<td class="num stock-price">${priceLines(p).map((line) => `<div>${esc(line)}</div>`).join("")}</td>` +
-    `<td class="num stock-qty"><div>${esc(stock.main)}${stockBadge(p.stock)}</div>${stock.sub ? `<div class="muted small">(${esc(stock.sub)})</div>` : ""}</td>` +
+    `<td class="num stock-qty"><div>${esc(stock.main)}${stockBadge(p.stock, lowLimit(p))}</div>${stock.sub ? `<div class="muted small">(${esc(stock.sub)})</div>` : ""}</td>` +
     `<td class="num"><div class="row-actions">` +
     `<button type="button" class="btn small" data-action="edit" title="${esc(t("stock.editAria", { name: p.name }))}" aria-label="${esc(t("stock.editAria", { name: p.name }))}">${esc(t("common.edit"))}</button>` +
     `<button type="button" class="btn small danger" data-action="delete" title="${esc(t("stock.deleteAria", { name: p.name }))}" aria-label="${esc(t("stock.deleteAria", { name: p.name }))}">${esc(t("common.delete"))}</button>` +
@@ -4537,7 +4547,7 @@ function renderInvoicesNow() {
 }
 
 function applyCurrency() {
-  document.querySelectorAll("[data-currency]").forEach((el) => { el.textContent = state.settings.currency; });
+  document.querySelectorAll("[data-currency]").forEach((el) => { el.textContent = displayCurrency(); });
 }
 
 /* ---------- The business phone numbers (Settings -> Business details) ----------
@@ -4864,6 +4874,7 @@ function applyCurrencyUnit() {
 async function saveCurrencyUnit(unit) {
   if (!Validation.CURRENCY_UNITS.includes(unit)) { applyCurrencyUnit(); return; }
   const r = await commit((d) => { d.settings.currencyUnit = unit; });
+  if (!r.error) { applyCurrencyUnit(); renderAll(); }
   if (r.error) notify(r.error, "error");
   applyCurrencyUnit();
   renderInvoice();
@@ -5509,7 +5520,7 @@ function openCustomDialog(lineId) {
   $("customQty").value = line ? String(line.qty) : "1";
   $("customUnit").value = line ? line.unit : "";
   $("customPrice").value = line ? String(line.unitPrice) : "";
-  $("customCurrency").textContent = state.settings.currency;
+  $("customCurrency").textContent = displayCurrency();
   renderCustomUnitList();
   showError("customError", "");
   updateCustomTotal();
@@ -6002,6 +6013,7 @@ function bindEvents() {
     });
   }
 
+  $("saleReceiver").addEventListener("input", () => { state.sale.receivedBy = $("saleReceiver").value; });
   $("amountPaid").addEventListener("input", () => {
     state.sale.paidValue = $("amountPaid").value;
     showError("saleError", paidError());
@@ -6105,7 +6117,7 @@ function bindEvents() {
     e.preventDefault();
     guard(async () => {
       if (!state.previewInvoice) return;
-      const result = await addPayment(state.previewInvoice.id, $("payAmount").value.trim());
+      const result = await addPayment(state.previewInvoice.id, $("payAmount").value.trim(), $("payReceiver").value);
       if (result.error) {
         showError("payError", result.error);
         $("payAmount").focus();
@@ -6113,6 +6125,7 @@ function bindEvents() {
       }
       showError("payError", "");
       $("payAmount").value = "";
+      $("payReceiver").value = "";
       renderInvoices();
       renderInvoice();
     });

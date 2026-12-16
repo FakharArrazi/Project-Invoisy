@@ -231,7 +231,7 @@
         </div>
         ${locked ? `<p class="muted small">${esc(t("w.f.startLocked"))}</p>` : `<p class="muted small">${esc(t("w.f.startHelp"))}</p>`}
         <div class="grid-2">
-          ${field("wf-salary", esc(t("w.f.salary", { currency: S().settings.currency })) + ' <span class="req" aria-hidden="true">*</span>', `<input type="text" inputmode="decimal" id="wf-salary" value="${esc(v.salary === undefined || v.salary === "" ? "" : String(v.salary))}" autocomplete="off" aria-required="true">`)}
+          ${field("wf-salary", esc(t("w.f.salary", { currency: displayCurrency() })) + ' <span class="req" aria-hidden="true">*</span>', `<input type="text" inputmode="decimal" id="wf-salary" value="${esc(v.salary === undefined || v.salary === "" ? "" : String(v.salary))}" autocomplete="off" aria-required="true">`)}
           <div></div>
         </div>
         ${editing ? `<fieldset class="terms" id="wfFromBox">
@@ -387,7 +387,7 @@
         <h3>${esc(title)}</h3>
         ${help}
         <div class="grid-4">
-          ${field("txAmount", esc(t("w.f.amount", { currency: S().settings.currency })) + ' <span class="req" aria-hidden="true">*</span>', `<input type="text" inputmode="decimal" id="txAmount" value="${esc(amountValue)}" autocomplete="off" placeholder="0">`)}
+          ${field("txAmount", esc(t("w.f.amount", { currency: displayCurrency() })) + ' <span class="req" aria-hidden="true">*</span>', `<input type="text" inputmode="decimal" id="txAmount" value="${esc(amountValue)}" autocomplete="off" placeholder="0">`)}
           ${field("txDate", esc(t("w.f.date")), `<input type="date" id="txDate" value="${esc(tx ? tx.date : today())}">`)}
           ${extra}
         </div>

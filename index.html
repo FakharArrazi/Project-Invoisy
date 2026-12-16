@@ -238,6 +238,7 @@
             <div id="tCarriedRow" hidden><span data-i18n="sell.carried">Carried-forward debt</span><span id="tCarried"></span></div>
             <div class="grand" id="tDueRow" hidden><span data-i18n="sell.totalDue">Total due</span><span id="tDue"></span></div>
             <div class="pay-input" id="payInputRow"><label for="amountPaid" data-i18n="sell.amountPaid">Amount Paid</label><input type="number" id="amountPaid" min="0" step="any"></div>
+            <div class="pay-input" id="saleReceiverRow"><label for="saleReceiver" data-i18n="pay.receivedBy">Received By / Collected By</label><input type="text" id="saleReceiver" maxlength="80"></div>
             <div class="due"><span id="tRemainingLabel" data-i18n="sell.remaining">Remaining</span><span id="tRemaining"></span></div>
             <div class="edit-rows" id="tEditRows"></div>
             <p class="muted small pay-hint" id="salePayHint" data-i18n="sell.payHint">Leave Amount Paid empty or 0 if the customer pays nothing now. Add payments later from Invoices.</p>
@@ -503,7 +504,7 @@
           <label><input type="radio" name="currencyUnit" id="currencyUnitDinars" value="dinars"> <span data-i18n="settings.currencyDinars">Dinars (DA)</span></label>
           <label><input type="radio" name="currencyUnit" id="currencyUnitCentimes" value="centimes"> <span data-i18n="settings.currencyCentimes">Centimes (centimes)</span></label>
         </div>
-        <p class="muted small" data-i18n="settings.currencyDisplayNote">Changes only how amounts are shown on invoices (1 DA = 100 centimes). Saved prices, totals and payments stay the same.</p>
+        <p class="muted small" data-i18n="settings.currencyDisplayNote">Applies to every amount you type and see (1 DA = 100 centimes). Saved prices, totals and payments keep their value.</p>
       </div>
         </div>
         <!-- What you sell: the choices of the Product type field in the product form -->
@@ -639,6 +640,8 @@
           <input type="number" id="payAmount" min="0" step="any">
           <button type="submit" class="btn primary" id="payBtn" data-i18n="pay.add">Add Payment</button>
         </div>
+        <label for="payReceiver" data-i18n="pay.receivedBy">Received By / Collected By</label>
+        <input type="text" id="payReceiver" maxlength="80">
       </form>
       <p class="error" id="payError" role="alert"></p>
     </div>
@@ -792,6 +795,7 @@
 <script src="java script/workers-ui.js"></script>
 <script src="java script/dashboard.js"></script>
 <script src="java script/invoice-print.js"></script>
+<script src="java script/inputs.js"></script>
 <script src="java script/script.js"></script>
 </body>
 </html>

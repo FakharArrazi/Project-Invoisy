@@ -337,8 +337,7 @@ legend { font-size: 13px; color: var(--muted); padding: 0 4px; }
    product line, the totals) may wrap inside their own cell, so a very long amount never runs into its neighbour. Quantities and
    the dinars layout are untouched. */
 html[data-currency-unit="centimes"] :is(.invoice, #invoicePages) .inv-table td.num:nth-child(n+3),
-html[data-currency-unit="centimes"] :is(.invoice, #invoicePages) .inv-carried-table td.num,
-html[data-currency-unit="centimes"] :is(.invoice, #invoicePages) .inv-totals td:last-child { white-space: normal; overflow-wrap: break-word; }
+html[data-currency-unit="centimes"] :is(.invoice, #invoicePages) .inv-carried-table td.num { white-space: normal; overflow-wrap: break-word; }
 .inv-totals .grand td { font-weight: 700; font-size: 15px; border-top: 1px solid #000; padding-top: 7px; }
 .inv-thanks { margin-top: 28px; text-align: center; color: #333; }
 
@@ -942,3 +941,12 @@ tr.invoice-cancelled td:nth-child(-n+4) { text-decoration: line-through; }
 tr.invoice-cancelled .badge, tr.invoice-cancelled .muted, tr.invoice-cancelled button { text-decoration: none; }
 .inv-cancelled { margin: 8px 0 12px; padding: 8px 10px; border: 2px solid #6b6b6b; color: #3a3a3a; text-align: center; letter-spacing: 0.5px; }
 .inv-totals .refunded td { color: #8a5a00; }
+
+/* Typed dates (DD/MM/YYYY, with the calendar beside) and the unit of typed money. */
+.date-wrap { display: flex; gap: 4px; min-width: 9.5em; }
+.date-wrap > input:first-child { flex: 1; min-width: 0; }
+.date-wrap > input.date-pick { flex: 0 0 2.8em !important; width: 2.8em !important; min-width: 0 !important; padding-inline: 6px; }
+.date-pick::-webkit-datetime-edit { display: none; }
+input.date-bad { border-color: #c62828; outline: 1px solid #c62828; }
+.unit-hint { display: none; font-size: 11px; color: #666; }
+html[data-currency-unit="centimes"] .unit-hint { display: block; }

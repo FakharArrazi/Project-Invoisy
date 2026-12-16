@@ -278,10 +278,10 @@
     const totals = new Map();
     for (const p of list) {
       const stock = num(p.stock);
-      const entry = { productId: p.id, name: p.name, manufacturer: p.manufacturer || "", tileSize: p.tileSize || "", stock, stockUnit: p.stockUnit, exists: true };
+      const entry = { limit: p.lowStockThreshold ?? lowStock, productId: p.id, name: p.name, manufacturer: p.manufacturer || "", tileSize: p.tileSize || "", stock, stockUnit: p.stockUnit, exists: true };
       if (stock < 0) alerts.negative.push(entry);
       else if (stock <= 0) alerts.out.push(entry);
-      else if (stock <= lowStock) alerts.low.push(entry);
+      else if (stock <= (p.lowStockThreshold ?? lowStock)) alerts.low.push(entry);
       if (stock > 0 && Calc.isUnit(p.stockUnit)) totals.set(p.stockUnit, Calc.cleanNumber((totals.get(p.stockUnit) || 0) + stock));
     }
     const byName = (a, b) => a.name.localeCompare(b.name);

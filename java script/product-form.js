@@ -31,7 +31,7 @@
   // The id of each plain field is the prefix plus this ("p" + "Name" = pName).
   const FIELD_SUFFIX = {
     name: "Name", productType: "Type", manufacturer: "Manufacturer", tileSize: "TileSize", sku: "Sku", category: "Category", description: "Desc",
-    stock: "Stock", stockUnit: "StockUnit", coveragePerBox: "CoveragePerBox", purchasePrice: "Cost",
+    stock: "Stock", stockUnit: "StockUnit", coveragePerBox: "CoveragePerBox", purchasePrice: "Cost", lowStockThreshold: "LowStock",
   };
 
   let rowSerial = 0;                 // price row ids are unique across every form on the page
@@ -54,7 +54,7 @@
     if (source == null) {
       return {
         name: "", productType: "", manufacturer: "", tileSize: "", sku: "", category: "", description: "", stock: "0", stockUnit: "box",
-        coveragePerBox: "", purchasePrice: "", prices: [{ unit: "m2", price: "" }],
+        coveragePerBox: "", purchasePrice: "", lowStockThreshold: "", prices: [{ unit: "m2", price: "" }],
       };
     }
     let prices;
@@ -69,7 +69,7 @@
       name: text(source.name), productType: Validation.normalizeProductType(text(source.productType)),   // an old spelling (Daldosol, Daltosol) shows as the current type
       manufacturer: text(source.manufacturer), tileSize: text(source.tileSize), sku: text(source.sku),
       category: text(source.category), description: text(source.description), stock: text(source.stock),
-      stockUnit: text(source.stockUnit), coveragePerBox: text(source.coveragePerBox), purchasePrice: text(source.purchasePrice),
+      stockUnit: text(source.stockUnit), coveragePerBox: text(source.coveragePerBox), purchasePrice: text(source.purchasePrice), lowStockThreshold: text(source.lowStockThreshold),
       prices: prices.map((p) => ({ unit: text(p && p.unit), price: text(p && p.price) })),
     };
   }
@@ -307,6 +307,11 @@
               <div class="field">
                 <label for="${ids.purchasePrice}" data-i18n="stock.purchasePrice">${esc(t("stock.purchasePrice"))}</label>
                 <input type="number" id="${ids.purchasePrice}" min="0" step="any"${attr("purchasePrice")}>
+              </div>
+              <div class="field">
+                <label for="${ids.lowStockThreshold}" data-i18n="stock.lowThreshold">${esc(t("stock.lowThreshold"))}</label>
+                <input type="number" id="${ids.lowStockThreshold}" min="0" step="any"${attr("lowStockThreshold")}>
+                <small class="muted" data-i18n="stock.lowThresholdHelp">${esc(t("stock.lowThresholdHelp"))}</small>
               </div>
             </fieldset>
           </div>`;

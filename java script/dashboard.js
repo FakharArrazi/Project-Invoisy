@@ -49,7 +49,7 @@
     const [y, m] = month.split("-").map(Number);
     return new Intl.DateTimeFormat(h.locale(), { month: style || "long", year: style === "short" ? undefined : "numeric" }).format(new Date(y, m - 1, 1));
   }
-  const compact = (n) => new Intl.NumberFormat(h.locale(), { notation: "compact", maximumFractionDigits: 1 }).format(n);
+  const compact = (n) => new Intl.NumberFormat(h.locale(), { notation: "compact", maximumFractionDigits: 1 }).format((globalThis.displayAmount || Number)(n));
 
   function focusId(id) {
     const el = id && $(id);
@@ -131,7 +131,7 @@
     if (kind === "12m") return monthName(b.key, "short");
     const day = Number(b.key.slice(8));
     const first = index === 0 || day === 1;
-    return first ? day + " " + monthName(b.key.slice(0, 7), "short") : String(day);
+    return first ? b.key.slice(8) + "/" + b.key.slice(5, 7) : String(day);
   }
   const bucketTitle = (b, kind) => (kind === "12m" ? monthName(b.key) : fmtDay(b.key));
 
@@ -332,7 +332,7 @@
       `<button type="button" class="btn small" data-act="dc-stock">${esc(t("dash.alerts.openStock"))}</button></div>`;
     if (!all.length) return `<section class="panel dc-panel" aria-labelledby="dc-alerts-title">${head}${emptyHtml(t("dash.alerts.empty", { limit: num(d.cards.inventory.lowStock) }))}</section>`;
     const rows = shown.map((p) => `<li class="dc-alert dc-alert-${p.kind}"><div class="dc-main">${productLink(p)}<div class="muted small">${meta(p)}</div></div>` +
-      `<div class="dc-figs"><strong>${esc(qtyText(p.stock, p.stockUnit))}</strong><span class="dc-tag dc-tag-${p.kind}">${esc(t("dash.alerts." + p.kind))}</span></div></li>`).join("");
+      `<div class="dc-figs"><strong>${esc(qtyText(p.stock, p.stockUnit))}</strong><span class="dc-tag dc-tag-${p.kind}">${esc(t("dash.alerts." + p.kind))}${p.kind === "low" ? " (≤ " + esc(num(p.limit)) + ")" : ""}</span></div></li>`).join("");
     return `<section class="panel dc-panel" aria-labelledby="dc-alerts-title">${head}<ul class="dc-alerts">${rows}</ul>` +
       (all.length > ALERTS_SHOWN ? `<div class="dc-more"><button type="button" class="btn small" id="dc-alerts-all" data-act="dc-alerts-all" aria-expanded="${ui.alertsAll}">${esc(ui.alertsAll ? t("dash.alerts.showLess") : t("dash.alerts.showAll", { n: all.length }))}</button></div>` : "") +
       `</section>`;

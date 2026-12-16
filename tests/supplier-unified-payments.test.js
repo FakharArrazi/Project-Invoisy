@@ -475,8 +475,9 @@ test("13b. one transaction saves the advance and its allocations; a backup resto
   const restored = await fresh.restore(parsed.data);
   assert.equal(restored.error, undefined, restored.error);
   const after = await fresh.loadAll();
-  assert.deepEqual(after.supplierDeposits, st.supplierDeposits);
-  assert.deepEqual(after.advanceAllocations, st.advanceAllocations);
+  const byId = (list) => [...list].sort((x, y) => x.id.localeCompare(y.id));   // a reload returns records in id order
+  assert.deepEqual(byId(after.supplierDeposits), byId(st.supplierDeposits));
+  assert.deepEqual(byId(after.advanceAllocations), byId(st.advanceAllocations));
   assert.deepEqual(P.supplierPayable(after, after.suppliers[0].id, day(0)), P.supplierPayable(st, sId(), day(0)));
 
   // An older backup: payments with no method key, no deposits, no allocations.

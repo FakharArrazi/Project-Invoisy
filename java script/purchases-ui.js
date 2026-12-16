@@ -20,6 +20,7 @@
   const $ = (id) => h.$(id);
   const S = () => h.state;
   const money = (n) => h.money(n);
+  const shown = (n) => num(displayAmount(n));   // an amount without its unit, in the chosen unit
   const num = (n) => h.numberFormat.format(n);
   const today = () => P.toDay(new Date());
 
@@ -1146,7 +1147,7 @@
       <div class="inv-meta"><div><div class="label">${esc(t("pur.col.supplier"))}</div><div class="inv-customer">${esc(sp.name)}${P.supplierPhones(sp).length ? "\n" + esc(P.supplierPhones(sp).map(h.ltr).join(" · ")) : ""}${sp.address ? "\n" + esc(sp.address) : ""}</div></div>
       <div class="right"><div><span class="label">${esc(t("sup.csv.date"))}</span> ${esc(fmtDay(today()))}</div></div></div>
       <table class="inv-table"><thead><tr><th>${esc(t("pur.col.reference"))}</th><th>${esc(t("pur.col.invoiceNo"))}</th><th>${esc(t("pur.col.date"))}</th><th class="num">${esc(t("col.total"))}</th><th class="num">${esc(t("col.paid"))}</th><th class="num">${esc(t("pur.col.outstanding"))}</th></tr></thead>
-      <tbody>${purchases.map((p) => { const x = summaryOf(p); return `<tr><td>${esc(p.reference)}</td><td>${esc(p.supplierInvoiceNumber)}</td><td>${esc(fmtDay(p.invoiceDate))}</td><td class="num">${esc(num(p.total))}</td><td class="num">${esc(num(x.paid))}</td><td class="num">${esc(num(x.outstanding))}</td></tr>`; }).join("") || `<tr><td colspan="6" class="none">${esc(t("pur.noneFound"))}</td></tr>`}</tbody></table>
+      <tbody>${purchases.map((p) => { const x = summaryOf(p); return `<tr><td>${esc(p.reference)}</td><td>${esc(p.supplierInvoiceNumber)}</td><td>${esc(fmtDay(p.invoiceDate))}</td><td class="num">${esc(shown(p.total))}</td><td class="num">${esc(shown(x.paid))}</td><td class="num">${esc(shown(x.outstanding))}</td></tr>`; }).join("") || `<tr><td colspan="6" class="none">${esc(t("pur.noneFound"))}</td></tr>`}</tbody></table>
       <table class="inv-totals"><tr><td>${esc(t("fin.totalPurchases"))}</td><td>${esc(money(sum.total))}</td></tr><tr><td>${esc(t("fin.paidToSupplier"))}</td><td>${esc(money(sum.paid))}</td></tr>
       <tr><td>${esc(t("fin.outstandingInvoices"))}</td><td>${esc(money(sum.outstanding))}</td></tr>
       <tr class="grand"><td>${esc(t("fin.netBalance"))} (${esc(t("fin.state." + balanceState(sum.net)))})</td><td>${esc(money(sum.net))}</td></tr>
@@ -1945,10 +1946,10 @@
           <fieldset><legend>${esc(t("pur.adjust"))}</legend>
             <div class="field"><label for="pf-discount">${esc(t("sell.discount"))}</label><div class="with-unit">
               <input type="number" id="pf-discount" min="0" step="any" value="${esc(v.discountValue)}">
-              <select id="pf-discountType">${option("amount", S().settings.currency, v.discountType === "amount")}${option("percent", "%", v.discountType === "percent")}</select></div></div>
+              <select id="pf-discountType">${option("amount", displayCurrency(), v.discountType === "amount")}${option("percent", "%", v.discountType === "percent")}</select></div></div>
             <div class="field"><label for="pf-tax">${esc(t("sell.tax"))}</label><div class="with-unit">
               <input type="number" id="pf-tax" min="0" step="any" value="${esc(v.taxValue)}">
-              <select id="pf-taxType">${option("none", t("pur.tax.none"), v.taxType === "none")}${option("percent", "%", v.taxType === "percent")}${option("amount", S().settings.currency, v.taxType === "amount")}</select></div></div>
+              <select id="pf-taxType">${option("none", t("pur.tax.none"), v.taxType === "none")}${option("percent", "%", v.taxType === "percent")}${option("amount", displayCurrency(), v.taxType === "amount")}</select></div></div>
             <div class="field"><label for="pf-taxMode">${esc(t("pur.tax.mode"))}</label><select id="pf-taxMode">${option("added", t("pur.tax.added"), v.taxMode === "added")}${option("included", t("pur.tax.included"), v.taxMode === "included")}</select></div>
             <div class="grid-2">
               ${field("pf-delivery", esc(t("pur.f.delivery")), `<input type="number" id="pf-delivery" min="0" step="any" value="${esc(v.delivery)}">`)}
@@ -2029,7 +2030,7 @@
       const qty = loose(line.qty);
       const priced = { qty, unitPrice: loose(line.unitPrice), discount: loose(line.discount), factor: 1 };
       calcLines.push(priced);
-      $(`pl-${line.id}-total`).textContent = num(P.lineTotalOf(priced));
+      $(`pl-${line.id}-total`).textContent = shown(P.lineTotalOf(priced));
 
       const own = read.purchase.lines.find((l) => l.id === line.id) || null;
       const problems = read.errors.filter((e) => e.line === index && /\.(unit|qty)$/.test(e.field));
@@ -2286,7 +2287,7 @@
     }).join("");
     const advForm = open === "applyAdv" ? `<div class="subpanel"><form data-form="pur-applyadv" novalidate>
         <p class="muted small">${esc(t("adv.available", { amount: money(Math.max(0, pool)) }))}</p>
-        <div class="grid-3">${field("da-amount", esc(t("adv.useLabel")), `<input type="number" id="da-amount" min="0" step="any" placeholder="${esc(t("spay.max", { max: num(Math.min(pool, sum.outstanding)) }))}">`)}</div>
+        <div class="grid-3">${field("da-amount", esc(t("adv.useLabel")), `<input type="number" id="da-amount" min="0" step="any" placeholder="${esc(t("spay.max", { max: shown(Math.min(pool, sum.outstanding)) }))}">`)}</div>
         <p class="error" id="da-error" role="alert"></p>
         <div class="actions left"><button type="submit" class="btn primary">${esc(t("adv.applyBtn"))}</button>
           <button type="button" class="btn" data-act="pur-adv-fill" data-target="da-amount" data-max="${Math.max(0, Math.min(pool, sum.outstanding))}">${esc(t("adv.useMax", { amount: money(Math.max(0, Math.min(pool, sum.outstanding))) }))}</button>
@@ -2306,7 +2307,7 @@
     const x = payment || {};
     return `<form data-form="${formName}" novalidate>
       <div class="grid-4">
-        ${field("dp-amount", esc(t("spay.amount")), `<input type="number" id="dp-amount" min="0" step="any" value="${payment ? esc(x.amount) : ""}" placeholder="${sum ? esc(t("spay.max", { max: num(sum.outstanding) })) : ""}">`)}
+        ${field("dp-amount", esc(t("spay.amount")), `<input type="number" id="dp-amount" min="0" step="any" value="${payment ? esc(x.amount) : ""}" placeholder="${sum ? esc(t("spay.max", { max: shown(sum.outstanding) })) : ""}">`)}
         ${field("dp-date", esc(t("spay.date")), `<input type="date" id="dp-date" value="${esc(payment ? x.date : today())}" max="${today()}">`)}
         ${field("dp-method", esc(t("dep.method")), `<select id="dp-method">${option("", t("dep.method.none"), !x.method)}${P.PAYMENT_METHODS.map((m) => option(m, methodName(m), x.method === m)).join("")}</select>`)}
         ${field("dp-ref", esc(t("spay.reference")), `<input type="text" id="dp-ref" value="${esc(x.reference || "")}" autocomplete="off">`)}
@@ -2465,7 +2466,7 @@
         <div><span class="label">${esc(t("pur.f.invoiceNo"))}</span> ${esc(p.noSupplierInvoice ? t("pur.noInvoiceShort") : p.supplierInvoiceNumber)}</div>
         <div><span class="label">${esc(t("pur.f.invoiceDate"))}</span> ${esc(fmtDay(p.invoiceDate))}</div><div><span class="label">${esc(t("pur.f.dueDate"))}</span> ${esc(fmtDay(p.dueDate))}</div></div></div>
       <table class="inv-table"><thead><tr><th>${esc(t("col.product"))}</th><th class="num">${esc(t("col.qty"))}</th><th class="num">${esc(t("pur.line.price"))}</th><th class="num">${esc(t("col.total"))}</th></tr></thead>
-      <tbody>${p.lines.map((l) => `<tr><td>${esc(l.productName)}${l.stockUnit ? `<div class="inv-sub">${esc(stockQtyText(l.baseQty, l.stockUnit))}</div>` : ""}</td><td class="num">${esc(qtyText(l.qty, l.unit))}</td><td class="num">${esc(num(l.unitPrice))} / ${esc(unitName(l.unit))}</td><td class="num">${esc(num(l.lineTotal))}</td></tr>`).join("")}</tbody></table>
+      <tbody>${p.lines.map((l) => `<tr><td>${esc(l.productName)}${l.stockUnit ? `<div class="inv-sub">${esc(stockQtyText(l.baseQty, l.stockUnit))}</div>` : ""}</td><td class="num">${esc(qtyText(l.qty, l.unit))}</td><td class="num">${esc(shown(l.unitPrice))} / ${esc(unitName(l.unit))}</td><td class="num">${esc(shown(l.lineTotal))}</td></tr>`).join("")}</tbody></table>
       <table class="inv-totals"><tr><td>${esc(t("inv.subtotal"))}</td><td>${esc(m(p.subtotal))}</td></tr>
         ${p.discount ? `<tr><td>${esc(t("inv.discount"))}</td><td>− ${esc(m(p.discount))}</td></tr>` : ""}${p.tax ? `<tr><td>${esc(t("inv.tax"))}${p.taxMode === "included" ? " (" + esc(t("pur.tax.included").toLowerCase()) + ")" : ""}</td><td>${esc(m(p.tax))}</td></tr>` : ""}
         ${p.delivery ? `<tr><td>${esc(t("pur.f.delivery"))}</td><td>${esc(m(p.delivery))}</td></tr>` : ""}${p.otherCosts ? `<tr><td>${esc(t("pur.f.otherCosts"))}</td><td>${esc(m(p.otherCosts))}</td></tr>` : ""}
@@ -2943,7 +2944,7 @@
 
   const supplierLabel = (name) => name || t("pi.unknownSupplier");
   const priceText = (price, unit) => money(price) + " / " + unitName(unit, 1);
-  const signedMoney = (n) => h.ltr((n > 0 ? "+" : n < 0 ? "\u2212" : "") + num(Math.abs(n)) + " " + S().settings.currency);
+  const signedMoney = (n) => h.ltr(n > 0 ? "+" : n < 0 ? "\u2212" : "") + money(Math.abs(n));
   const signedPct = (pct) => (pct === null ? "" : h.ltr((pct > 0 ? "+" : pct < 0 ? "\u2212" : "") + num(Math.abs(pct)) + "%"));
 
   function toggleInsight(productId) {
