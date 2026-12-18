@@ -950,3 +950,9 @@ tr.invoice-cancelled .badge, tr.invoice-cancelled .muted, tr.invoice-cancelled b
 input.date-bad { border-color: #c62828; outline: 1px solid #c62828; }
 .unit-hint { display: none; font-size: 11px; color: #666; }
 html[data-currency-unit="centimes"] .unit-hint { display: block; }
+.dlv-table { width: 100%; border-collapse: collapse; font-size: 9pt; }
+.dlv-table th, .dlv-table td { padding: 2px 6px; border-bottom: 1px solid #ddd; text-align: end; }
+.dlv-table th:first-child, .dlv-table td:first-child { text-align: start; }
+.dlv-pending { color: #b3261e; } .dlv-partial { color: #9a5b00; } .dlv-complete { color: #1b6e3a; }
+.receiver-edit { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-block: 4px; }
+.receiver-edit input { flex: 1; min-width: 12em; }

@@ -3333,10 +3333,20 @@ function saveInvoiceEdit(options = {}) {
 }
 
 
+// The recipient of each saved payment, editable. Left alone while one of its fields is being typed in.
+function renderReceiverEdits() {
+  const box = $("receiverEdits"), inv = state.previewInvoice;
+  if (!box?.contains || box.contains(document.activeElement)) return;
+  const list = (inv && inv.payments) || [];
+  box.hidden = !list.length;
+  box.innerHTML = list.map((p, i) => `<label class="receiver-edit"><span>${esc(formatDateTime(p.timestamp))} · ${esc(money(p.amount, inv.currency))}</span><input type="text" maxlength="80" data-pay="${i}" placeholder="${esc(t("pay.receivedBy"))}" value="${esc(p.receivedBy || "")}"></label>`).join("");
+}
+
 function viewInvoice(id) {
   const inv = state.invoices.find((i) => i.id === id);
   if (!inv) return;
   state.previewInvoice = inv;
+  state.newReceiver = ""; state.receiverDraft = null;
   $("payAmount").value = "";
   $("payReceiver").value = "";
   showError("payError", "");
@@ -3749,6 +3759,9 @@ function customSaleRowHtml(item, label) {
 }
 
 function renderSale() {
+  // In the app a new stock line starts as not delivered; stock leaves when goods are marked delivered.
+  if (document.body?.dataset?.newSales === "hold" && !state.invoiceEdit)
+    for (const i of state.sale.items) if (i.partial === undefined && !isCustomItem(i)) Object.assign(i, { partial: true, deliverNow: 0, deliverTouched: true });
   return keepFocus(renderSaleNow);
 }
 
@@ -3950,10 +3963,18 @@ function invoiceParts(inv) {
     ? {
         cls: "inv-payments", lead: "", title: t("inv.history"),
         entries: pay.payments.length
-          ? pay.payments.map((p) => `<div class="inv-pay"><span class="when">${esc(formatDateTime(p.timestamp))}</span><span>${esc(t("inv.paidLine", { amount: cash(p.amount) }))}${p.receivedBy ? " — " + esc(p.receivedBy) : ""}</span></div>`)
+          ? pay.payments.map((p, i) => {
+              const d = state.receiverDraft, by = d && d.id === inv.id && d.index === i ? d.name : p.receivedBy;
+              return `<div class="inv-pay"><span class="when">${esc(formatDateTime(p.timestamp))}</span><span>${esc(t("inv.paidLine", { amount: cash(p.amount) }))}${by ? " — " + esc(by) : ""}</span></div>`;
+            })
           : [`<div class="inv-pay"><span class="when">${esc(t("inv.noPayments"))}</span></div>`],
       }
     : null;
+  // A name being typed for a payment that is not recorded yet: on screen only, never printed.
+  if (payments && state.newReceiver && state.previewInvoice?.id === inv.id) {
+    const typed = toNumber($("payAmount").value);
+    payments.entries = payments.entries.concat(`<div class="inv-pay no-print"><span class="when">${esc(t("pay.notSaved"))}</span><span>${typed > 0 ? esc(cash(typed)) : ""} — ${esc(state.newReceiver)}</span></div>`);
+  }
   // Money handed back is shown apart from the payments, which are never changed: each refund with its date and why.
   const refundList = Validation.refundsOf(inv);
   const refunds = refundList.length
@@ -3967,11 +3988,11 @@ function invoiceParts(inv) {
     ? `<div class="inv-cancelled"><strong>${esc(t("inv.cancelledBanner"))}</strong> ${esc(t("inv.cancelledOn", { date: formatDateTime(inv.cancellation.at), refund: cash(toNumber(inv.cancellation.refund)) }))}</div>`
     : "";
   // Delivery is shown apart from payment: a paid invoice can still have goods waiting.
-  const deliveries = hasItems && delivery.tracked
+  const deliveries = hasItems && (delivery.tracked || !cancelled)
     ? {
         cls: "inv-payments inv-deliveries", title: t("inv.deliveryHistory"),
-        lead: `<div class="inv-status inv-delivery-status"><span class="dlv-${delivery.status}">${esc(t("inv.deliveryStatus"))} ${esc(t("inv.delivery." + delivery.status))}</span></div>`,
-        entries: inv.deliveries.length
+        lead: `<div class="inv-status inv-delivery-status"><span class="dlv-${delivery.status}">${esc(t("inv.deliveryStatus"))} ${esc(t("inv.delivery." + delivery.status))}</span></div>` + (delivery.status === "complete" ? "" : `<table class="dlv-table"><tr><th></th><th>${esc(t("dlv.invoiced"))}</th><th>${esc(t("dlv.delivered"))}</th><th>${esc(t("dlv.remaining"))}</th></tr>${delivery.lines.map((l) => `<tr><td>${esc(invoiceItemLabel(l.item))}</td>${[l.qty, l.delivered, l.remaining].map((q) => `<td>${esc(qtyText(q, l.item.sellingUnit))}</td>`).join("")}</tr>`).join("")}</table>`),
+        entries: !delivery.tracked ? [`<div class="dlv-entry"><span class="when">${esc(t("inv.deliverySale"))}</span></div>`] : inv.deliveries.length
           ? inv.deliveries.map((d, n) => {
               const what = d.type === "sale" ? t("inv.deliverySale") : t("inv.deliveryCollection", { number: Validation.receiptNumber(inv, inv.deliveries.slice(0, n + 1).filter((x) => x.type === "collection").length) });
               const things = d.lines.map((l) => {
@@ -4279,6 +4300,7 @@ function renderDeliveryBox() {
 }
 
 function renderInvoice() {
+  renderReceiverEdits();
   cancelScheduledPreview();
   // While an invoice is being corrected the preview shows the corrected invoice (not saved yet) and nothing can be printed from it.
   const editing = Boolean(state.invoiceEdit);
@@ -4519,7 +4541,7 @@ function renderInvoicesNow() {
     if (pay.refunded > 0) notes.push(t(cancelled ? "invoices.refundedCancelled" : "invoices.refunded", { amount: money(pay.refunded, inv.currency), date: cancelled ? formatDate(inv.cancellation.at) : "" }));
     // Delivery is its own status, shown under the payment status.
     const delivery = Validation.deliveryDetail(inv);
-    const deliveryBadge = delivery.tracked
+    const deliveryBadge = delivery.tracked || (inv.items.length && !cancelled)
       ? `<div class="status-line"><span class="badge ${{ complete: "dl-received", partial: "dl-partial", pending: "dl-pending" }[delivery.status]}">${esc(t("badge.delivery." + delivery.status))}</span></div>`
       : "";
     // Each button names its invoice for screen readers ("Delete INV-000012"), as the Stock buttons name their product.
@@ -6013,7 +6035,18 @@ function bindEvents() {
     });
   }
 
-  $("saleReceiver").addEventListener("input", () => { state.sale.receivedBy = $("saleReceiver").value; });
+  $("saleReceiver").addEventListener("input", () => { state.sale.receivedBy = $("saleReceiver").value; refreshLive(); });
+  for (const id of ["payReceiver", "payAmount"]) $(id).addEventListener("input", () => { state.newReceiver = $("payReceiver").value; if (state.previewInvoice) renderInvoice(); });
+  const edits = $("receiverEdits");
+  edits?.addEventListener("input", (e) => { state.receiverDraft = { id: state.previewInvoice.id, index: Number(e.target.dataset.pay), name: e.target.value }; renderInvoice(); });
+  edits?.addEventListener("change", (e) => guard(async () => {
+    const id = state.previewInvoice.id, index = Number(e.target.dataset.pay), name = e.target.value.trim();
+    const r = await commit((d) => { const p = d.invoices.find((x) => x.id === id).payments[index]; if (name) p.receivedBy = name; else delete p.receivedBy; return {}; });
+    state.receiverDraft = null;
+    if (r.error) notify(r.error, "error");
+    state.previewInvoice = state.invoices.find((x) => x.id === id);
+    renderInvoice();
+  }));
   $("amountPaid").addEventListener("input", () => {
     state.sale.paidValue = $("amountPaid").value;
     showError("saleError", paidError());
@@ -6126,6 +6159,7 @@ function bindEvents() {
       showError("payError", "");
       $("payAmount").value = "";
       $("payReceiver").value = "";
+      state.newReceiver = "";
       renderInvoices();
       renderInvoice();
     });

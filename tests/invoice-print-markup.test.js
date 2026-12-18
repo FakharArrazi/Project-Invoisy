@@ -69,7 +69,7 @@ test("print items: every product, payment and delivery is its own entry, and the
   const payments = Array.from({ length: 12 }, (_, i) => ({ amount: 100 + i, timestamp: new Date(Date.UTC(2026, 9, 1 + i, 9)).toISOString() }));
   const list = api.printItems(invoice({ items, payments }));
   const kinds = [...list.map((x) => x.kind)];   // copied: the app runs in its own vm realm
-  assert.deepEqual(kinds, ["block", "flow", "block", "flow"], "header, product rows, summary, payment history (the thank-you is in the footer of the last page, not an item)");
+  assert.deepEqual(kinds, ["block", "flow", "block", "flow", "flow"], "header, product rows, summary, payment history (the thank-you is in the footer of the last page, not an item)");
   assert.equal(list[1].entries.length, 25);
   assert.equal(list[3].entries.length, 12);
   assert.ok(list[2].html.includes("STATUS:") && list[2].html.includes("Remaining"), "the summary block holds the totals and the status");

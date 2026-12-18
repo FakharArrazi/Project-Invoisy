@@ -117,7 +117,7 @@ test("A: with every delivery box empty nothing about delivery is saved, shown or
   assert.equal("deliveryInfo" in inv, false, "the invoice has no delivery field at all");
   assert.equal(api.paymentInfo(inv).due, 10000);
   const html = api.invoiceHtml(inv);
-  assert.ok(!html.includes("inv-delivery") && !/Delivery/i.test(html), "no section, no line");
+  assert.ok(!/Delivery person|Delivery fee/i.test(html) && html.includes("Fully Delivered"), "no delivery details; the status is always shown");
   assert.equal(api.invoiceParts(inv).deliveryInfo, "");
   assert.equal(api.printItems(inv).some((x) => x.html && x.html.includes("inv-delivery")), false);
   api.addToSale(tile.id, "1", "box");
@@ -333,7 +333,7 @@ test("C: changing the products keeps the delivery information; clearing the thre
   saved = invoiceById(api, inv.id);
   assert.equal("deliveryInfo" in saved, false, "an invoice with empty boxes has no delivery information");
   assert.equal(api.paymentInfo(saved).due, 8000);
-  assert.ok(!api.invoiceHtml(saved).includes("inv-delivery"));
+  assert.ok(!/Delivery person|Delivery fee/.test(api.invoiceHtml(saved)));
 });
 
 test("C: delivery information can be added to an older invoice that has none", async () => {

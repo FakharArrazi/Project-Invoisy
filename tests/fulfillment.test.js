@@ -546,10 +546,10 @@ test("the invoice shows what was delivered and what is still to collect, with th
   assert.match(html, /15 Boxes/);
   assert.match(html, /Delivered 10 Boxes · To collect 5 Boxes/);
   assert.match(html, /15,000 DA/);
-  assert.match(html, /DELIVERY: PARTLY DELIVERED/);
+  assert.match(html, /DELIVERY: Partially Delivered/);
   assert.match(html, /PAID/, "payment status is shown separately");
   assert.match(html, /Delivered with the sale/);
-  assert.equal(api.invoiceHtml(sampleInvoice()).includes("DELIVERY"), false, "an ordinary invoice is printed as before");
+  assert.match(api.invoiceHtml(sampleInvoice()), /Fully Delivered/, "every invoice states its delivery status");
 });
 
 test("the collection document lists the remaining quantities only, is linked to the invoice and carries no price or amount", async () => {
@@ -604,7 +604,7 @@ test("the sale line shows the deliver-now control and what is left to collect; t
   api.renderInvoice();
   assert.equal(field("deliveryBox").hidden, false);
   assert.equal(field("delPayment").textContent, "PAID");
-  assert.equal(field("delStatus").textContent, "PARTLY DELIVERED");
+  assert.equal(field("delStatus").textContent, "Partially Delivered");
   assert.match(field("delBody").innerHTML, /Sold 15 Boxes · Delivered 10 Boxes · To collect 5 Boxes/);
   assert.match(field("delBody").innerHTML, /data-collect-qty/);
   assert.equal(field("collectBtn").disabled, false);
@@ -614,7 +614,7 @@ test("the sale line shows the deliver-now control and what is left to collect; t
   api.renderInvoice();
   assert.equal(field("collectBtn").disabled, true, "nothing left to collect");
   assert.equal(field("collectPrint").disabled, true);
-  assert.equal(field("delStatus").textContent, "DELIVERED IN FULL");
+  assert.equal(field("delStatus").textContent, "Fully Delivered");
 
   // an ordinary invoice has no delivery box
   const plainApp = load();

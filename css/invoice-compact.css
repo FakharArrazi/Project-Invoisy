@@ -75,3 +75,11 @@ html .inv-summary .inv-totals tbody::after { content: ""; order: 1; flex-basis: 
 html .inv-summary .inv-totals tr { flex: 1 1 0; min-width: max-content; }
 html .inv-summary .inv-totals tr.grand, html .inv-summary .inv-totals tr.grand ~ tr { order: 2; background: #f2f2f2; padding-block: 4px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 html .inv-summary .inv-totals .grand td:last-child, html .inv-summary .inv-totals .due td:last-child { font-size: 11pt; }
+
+/* Both summary rows sit in ONE three-column grid, so a column starts at the same place in each. */
+html .inv-summary .inv-totals tbody { display: grid !important; grid-template-columns: repeat(3, minmax(max-content, 1fr)); width: 100%; }
+html .inv-summary .inv-totals tbody::after { content: none; }
+html .inv-summary .inv-totals tbody tr { margin: 0 !important; padding-inline: 6px !important; border-inline-start: 1px solid transparent !important; }
+html .inv-summary .inv-totals tbody tr.grand { grid-column-start: 1; }
+html .inv-summary .inv-totals tbody tr td { padding-inline: 0 !important; text-align: start !important; }
+html .inv-summary .inv-totals { flex: 1 0 100%; }
