@@ -116,7 +116,6 @@ html[dir="rtl"] .inv-table .none { text-align: center; }
 html[dir="rtl"] .inv-totals { margin: 14px auto 0 0; }
 html[dir="rtl"] .inv-totals td:last-child { text-align: left; }
 html[dir="rtl"] .inv-status { text-align: left; }
-html[dir="rtl"] .inv-open { margin-left: 0; margin-right: auto; }
 html[dir="rtl"] .collect-title { text-align: left; }
 html[dir="rtl"] .inv-sheets .inv-cont-right { text-align: left; }
 /* The preview scales each page from the edge it starts at: in a right-to-left page that is the right edge. */

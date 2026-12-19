@@ -544,7 +544,7 @@ test("the invoice shows what was delivered and what is still to collect, with th
   const { api, invoice } = await paidPartialInvoice();
   const html = api.invoiceHtml(invoice);
   assert.match(html, /15 Boxes/);
-  assert.match(html, /Delivered 10 Boxes · To collect 5 Boxes/);
+  assert.doesNotMatch(html, /Delivered 10 Boxes · To collect|inv-open/, "the product row shows the quantity only; the status says the rest");
   assert.match(html, /15,000 DA/);
   assert.match(html, /DELIVERY: PARTIALLY DELIVERED/);
   assert.match(html, /PAID/, "payment status is shown separately");

@@ -115,13 +115,13 @@ test("payment and delivery are independent: an unpaid invoice can be delivered, 
   assert.match(html, /DELIVERY: NOT DELIVERED</);
 });
 
-test("the printed invoice has no delivery history and no delivery table, but still shows what is left under each quantity", async () => {
+test("the printed invoice has no delivery history and no delivery table, and nothing about delivery under each quantity", async () => {
   const api = load();
   const inv = await sell(api, { a: [10, 10], b: [5, 2] });
   const html = api.invoiceHtml(inv);
   assert.doesNotMatch(html, /DELIVERY HISTORY/);
   assert.doesNotMatch(html, /Delivered with the sale|Nothing delivered yet|dlv-table|Invoiced<|Remaining<\/th>/);
-  assert.match(html, /Delivered 2 Boxes · To collect 3 Boxes/, "the quantity delivered and left stays discreetly in the product row");
+  assert.doesNotMatch(html, /Delivered \d+ [A-Za-z]+ · To collect|inv-open/, "the product row shows the quantity only");
   assert.doesNotMatch(html, /Delivered 10 Boxes · To collect/, "a line delivered in full says nothing more");
   // Nothing is printed as a section of its own, on any page of the printed layout either.
   const items = api.printItems(inv);

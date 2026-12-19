@@ -4029,7 +4029,7 @@ function invoiceParts(inv) {
   // price and total of the line are always those of the sale.
   const delivery = Validation.deliveryDetail(inv);
   const rows = inv.items.length
-    ? inv.items.map((i, index) => {
+    ? inv.items.map((i) => {
         // A custom line prints what it says: the name (and note), the quantity with its unit as typed, the unit price and the total.
         if (isCustomItem(i)) {
           const total = i.total != null ? i.total : Calc.calculateLineTotal(i.qty, i.unitPrice);
@@ -4037,11 +4037,7 @@ function invoiceParts(inv) {
         }
         const shown = invoiceLinePrice(i);
         const inPriceUnit = shown.qtyInPriceUnit == null ? "" : `<div class="inv-sub">${num(shown.qtyInPriceUnit)} ${esc(unitLabel(shown.unit, shown.qtyInPriceUnit))}</div>`;
-        const left = delivery.tracked ? delivery.lines[index] : null;
-        const toCollect = left && left.remaining > 0
-          ? `<div class="inv-sub inv-open">${esc(t("inv.deliveredOf", { delivered: qtyText(left.delivered, i.sellingUnit), remaining: qtyText(left.remaining, i.sellingUnit) }))}</div>`
-          : "";
-        return `<tr><td>${esc(invoiceItemLabel(i))}${invoiceItemSubHtml(i)}</td><td class="num">${num(i.qty)}${i.sellingUnit ? ` ${esc(unitLabel(i.sellingUnit, i.qty))}` : ""}${inPriceUnit}${toCollect}</td><td class="num">${amt(shown.price)}${shown.unit ? ` <span class="inv-unit">/ ${esc(unitLabel(shown.unit))}</span>` : ""}</td><td class="num">${amt(i.total != null ? i.total : Calc.calculateLineTotal(i.qty, i.unitPrice))}</td></tr>`;
+        return `<tr><td>${esc(invoiceItemLabel(i))}${invoiceItemSubHtml(i)}</td><td class="num">${num(i.qty)}${i.sellingUnit ? ` ${esc(unitLabel(i.sellingUnit, i.qty))}` : ""}${inPriceUnit}</td><td class="num">${amt(shown.price)}${shown.unit ? ` <span class="inv-unit">/ ${esc(unitLabel(shown.unit))}</span>` : ""}</td><td class="num">${amt(i.total != null ? i.total : Calc.calculateLineTotal(i.qty, i.unitPrice))}</td></tr>`;
       })
     : [`<tr><td colspan="4" class="none">${esc(t("inv.noItems"))}</td></tr>`];   // one row per product: a row is never split between two printed pages
 

@@ -9,8 +9,7 @@ left to collect is tracked apart from the money.
   today (in the unit of the line: boxes, pieces or m²). It starts at everything the stock can deliver and can be lowered.
   Only the quantity delivered now is checked against the stock and taken out of it. A line without the box is held to the
   stock exactly as before (the message now points at the option). Delivering 0 now is allowed.
-- **Delivery status** is shown next to the payment status: on the invoice (*Delivered 10 Boxes - To collect 5 Boxes* under
-  the line and ONE compact *Delivery* status beside the payment status: *DELIVERED*, *PARTIALLY DELIVERED* or *NOT
+- **Delivery status** is shown next to the payment status: on the invoice (ONE compact *Delivery* status beside the payment status: *DELIVERED*, *PARTIALLY DELIVERED* or *NOT
   DELIVERED*, worked out from the quantities handed over and never from the payment; the delivery log itself is not
   printed on the invoice), in the Invoices list (*To collect* / *Delivered* badge, and a **Collect** button) and in the
   box above a saved invoice. Delivered and remaining quantities are always calculated from
