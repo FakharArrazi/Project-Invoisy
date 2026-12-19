@@ -117,9 +117,9 @@ test("A: with every delivery box empty nothing about delivery is saved, shown or
   assert.equal("deliveryInfo" in inv, false, "the invoice has no delivery field at all");
   assert.equal(api.paymentInfo(inv).due, 10000);
   const html = api.invoiceHtml(inv);
-  assert.ok(!/Delivery person|Delivery fee/i.test(html) && html.includes("Fully Delivered"), "no delivery details; the status is always shown");
+  assert.ok(!/Delivery person|Delivery fee/i.test(html) && html.includes("DELIVERY: DELIVERED"), "no delivery details; the compact delivery status is always shown");
   assert.equal(api.invoiceParts(inv).deliveryInfo, "");
-  assert.equal(api.printItems(inv).some((x) => x.html && x.html.includes("inv-delivery")), false);
+  assert.equal(api.printItems(inv).some((x) => x.html && x.html.includes('class="inv-delivery"')), false, "no delivery-details section (the status word is not a section)");
   api.addToSale(tile.id, "1", "box");
   api.renderTotals();
   assert.equal(app.field("tDeliveryRow").hidden, true);

@@ -17,8 +17,8 @@
      { kind: "block", html }
          Stays whole: it is never split between two pages. The financial summary (totals and payment status) is one.
      { kind: "flow", lead, build(entries, continued), entries }
-         Many entries that may run over several pages: the product table (rows), the payment history, the delivery
-         history. `build` returns the markup of one piece holding the given entries (`continued` is true for a piece
+         Many entries that may run over several pages: the product table (rows), the payment history, the
+         refunds. `build` returns the markup of one piece holding the given entries (`continued` is true for a piece
          that does not start the section, so it can repeat the table heading / section title). `lead` is markup that
          goes just before the first piece and stays with it. A piece always holds at least one entry, and the first
          piece (lead, heading and first entry) is never left alone at the bottom of a page.

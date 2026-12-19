@@ -438,13 +438,14 @@ test("20. deleting the invoice that carries a debt gives the balance back to the
   assert.equal((await app.api.db.loadAll()).debtTransfers.length, 0);
 });
 
-test("changing the customer on the sale drops the carried debt", async () => {
+test("changing the customer on the sale (another name AND another phone) drops the carried debt", async () => {
   const { app, productId } = await twoDebtors();
   const k = byNumber(app, "INV-000001");
   app.api.addToSale(productId, "1", "piece");
   view(app, "Karim Benali", "0555 11 22 33");
   app.api.addDebtToSale([{ sourceInvoiceId: k.id, amount: 3000 }]);
   app.api.getSale().customer.name = "Someone Else";
+  app.api.getSale().customer.phone = "0666 00 00 00";   // a name alone is a correction of the name (see reported-rename.test.js); a new phone is another customer
   app.api.onCustomerTyped("name");
   assert.deepEqual(plain(app.api.getSale().debts), []);
   assert.match(app.toast(), /customer changed/i);

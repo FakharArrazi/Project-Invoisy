@@ -10,8 +10,10 @@ left to collect is tracked apart from the money.
   Only the quantity delivered now is checked against the stock and taken out of it. A line without the box is held to the
   stock exactly as before (the message now points at the option). Delivering 0 now is allowed.
 - **Delivery status** is shown next to the payment status: on the invoice (*Delivered 10 Boxes - To collect 5 Boxes* under
-  the line, a *Delivery* status and a delivery history), in the Invoices list (*To collect* / *Delivered* badge, and a
-  **Collect** button) and in the box above a saved invoice. Delivered and remaining quantities are always calculated from
+  the line and ONE compact *Delivery* status beside the payment status: *DELIVERED*, *PARTIALLY DELIVERED* or *NOT
+  DELIVERED*, worked out from the quantities handed over and never from the payment; the delivery log itself is not
+  printed on the invoice), in the Invoices list (*To collect* / *Delivered* badge, and a **Collect** button) and in the
+  box above a saved invoice. Delivered and remaining quantities are always calculated from
   the delivery log, never typed or stored separately.
 - **Recording a collection** (box above a saved invoice: quantity per line, optional note such as who collected, **Record
   collection**) is one transaction that takes the delivered quantity out of stock and appends an entry to the delivery
@@ -22,7 +24,7 @@ left to collect is tracked apart from the money.
   the invoice (INV-000030 gives COL-000030), with the original invoice number and date, the customer, only the quantities
   still to collect, the deliveries so far and a signature line. It is not an invoice: it has **no prices, no totals and no
   amounts** and says that payment is recorded on the original invoice only, so the goods can not be charged a second time.
-  Each recorded pick-up has its own receipt number (COL-000030-1, COL-000030-2, ...) in the delivery history.
+  Each recorded pick-up has its own receipt number (COL-000030-1, COL-000030-2, ...) in the delivery history of that document.
 - **Audit trail.** The original invoice (items, prices, total, payments) is never edited by a delivery. The delivery log is
   append-only: the database refuses to edit or remove a saved delivery, to change the lines of such an invoice, to make an
   already saved invoice partly delivered. An invoice that has a delivery log CAN be deleted by the administrator: see

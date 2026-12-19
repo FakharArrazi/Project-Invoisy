@@ -116,6 +116,31 @@
   .invoice-sheets .inv-sheet > .inv-page { transform: scale(var(--sheet-scale, 0.5)); transform-origin: top left; }
 }
 
+/* ---------- The full-screen preview (preview-zoom.js) ----------
+   A double-click on the preview opens the same pages in an overlay that can be zoomed and moved. It is a copy outside <main>: it never
+   changes the invoice, the page layout or the print (it is hidden on paper, and so are the pages inside it). */
+#invoice.zoomable { cursor: zoom-in; touch-action: manipulation; }   /* manipulation: a double-tap is ours, not the browser's zoom */
+body.inv-zoom-open { overflow: hidden; }
+.inv-zoom { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; background: rgba(20, 24, 31, 0.94); color: #fff; }
+.inv-zoom-bar { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top)); background: #1b1f24; border-bottom: 1px solid rgba(255, 255, 255, 0.12); }
+.inv-zoom-title { font-weight: 600; font-size: 14px; }
+.inv-zoom-tools { display: flex; align-items: center; gap: 6px; }
+.inv-zoom-btn { min-width: 36px; height: 36px; padding: 0 10px; border: 1px solid rgba(255, 255, 255, 0.28); border-radius: 6px; background: transparent; color: #fff; font: inherit; font-size: 18px; line-height: 1; cursor: pointer; }
+.inv-zoom-btn.inv-zoom-text { font-size: 13px; }
+.inv-zoom-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.14); }
+.inv-zoom-btn:disabled { opacity: 0.4; cursor: default; }
+.inv-zoom-btn:focus-visible, .inv-zoom-view:focus-visible { outline: 2px solid #8ab4ff; outline-offset: 2px; }
+.inv-zoom-level { min-width: 48px; text-align: center; font-size: 13px; font-variant-numeric: tabular-nums; }
+/* direction: ltr keeps the scroll offsets simple in every language; the pages inside get the language's direction back below. */
+.inv-zoom-view { flex: 1 1 auto; min-height: 0; overflow: auto; direction: ltr; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; overscroll-behavior: contain; }
+.inv-zoom-view.dragging { cursor: grabbing; }
+.inv-zoom-canvas { position: relative; }
+.inv-zoom-pages { position: absolute; transform-origin: top left; --sheet-scale: 1; }   /* real size; the script scales the whole stack */
+html[dir="rtl"] .inv-zoom-pages { direction: rtl; }
+.inv-zoom-plain { background: #fff; color: #000; padding: 10mm; }
+.inv-zoom-hint { flex: 0 0 auto; padding: 6px 12px; padding-bottom: max(6px, env(safe-area-inset-bottom)); font-size: 12px; text-align: center; color: rgba(255, 255, 255, 0.7); }
+@media print { .inv-zoom { display: none !important; } body.inv-zoom-open { overflow: visible; } }
+
 /* A preview of unsaved changes never looks like the saved invoice: the dashed frame goes around each sheet. */
 .invoice-sheets.invoice-unsaved { outline: 0; }
 .invoice-sheets.invoice-unsaved .inv-page { outline: 2px dashed #8a5a00; outline-offset: -2px; }

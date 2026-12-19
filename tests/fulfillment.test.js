@@ -546,10 +546,10 @@ test("the invoice shows what was delivered and what is still to collect, with th
   assert.match(html, /15 Boxes/);
   assert.match(html, /Delivered 10 Boxes · To collect 5 Boxes/);
   assert.match(html, /15,000 DA/);
-  assert.match(html, /DELIVERY: Partially Delivered/);
+  assert.match(html, /DELIVERY: PARTIALLY DELIVERED/);
   assert.match(html, /PAID/, "payment status is shown separately");
-  assert.match(html, /Delivered with the sale/);
-  assert.match(api.invoiceHtml(sampleInvoice()), /Fully Delivered/, "every invoice states its delivery status");
+  assert.doesNotMatch(html, /DELIVERY HISTORY|Delivered with the sale/, "the delivery log is never printed on the invoice: one compact status only");
+  assert.match(api.invoiceHtml(sampleInvoice()), /DELIVERY: DELIVERED/, "every invoice states its delivery status");
 });
 
 test("the collection document lists the remaining quantities only, is linked to the invoice and carries no price or amount", async () => {

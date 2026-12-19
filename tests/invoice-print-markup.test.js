@@ -63,13 +63,13 @@ test("an invoice with no payments keeps the existing empty message as a single e
   assert.match(api.invoiceHtml(invoice()), /PAYMENT HISTORY<\/h3>/);
 });
 
-test("print items: every product, payment and delivery is its own entry, and the summary is a single block", () => {
+test("print items: every product and payment is its own entry, and the summary is a single block", () => {
   const api = load();
   const items = Array.from({ length: 25 }, (_, i) => item(i + 1));
   const payments = Array.from({ length: 12 }, (_, i) => ({ amount: 100 + i, timestamp: new Date(Date.UTC(2026, 9, 1 + i, 9)).toISOString() }));
   const list = api.printItems(invoice({ items, payments }));
   const kinds = [...list.map((x) => x.kind)];   // copied: the app runs in its own vm realm
-  assert.deepEqual(kinds, ["block", "flow", "block", "flow", "flow"], "header, product rows, summary, payment history (the thank-you is in the footer of the last page, not an item)");
+  assert.deepEqual(kinds, ["block", "flow", "block", "flow"], "header, product rows, summary, payment history (the thank-you is in the footer of the last page, not an item)");
   assert.equal(list[1].entries.length, 25);
   assert.equal(list[3].entries.length, 12);
   assert.ok(list[2].html.includes("STATUS:") && list[2].html.includes("Remaining"), "the summary block holds the totals and the status");
@@ -109,15 +109,18 @@ test("French: continuation header and wording follow the language", () => {
   assert.match(list[3].build(list[3].entries, true), /\(suite\)/);
 });
 
-test("delivery history is a flowing section with its status label as the lead", () => {
+test("the delivery is ONE compact status in the summary block: no delivery history section, no delivery table", () => {
   const api = load();
   const inv = invoice({
     items: [item(1, { deliveredNow: 0 }), item(2, { deliveredNow: 2 })],
-    deliveries: [{ type: "sale", date: "2026-10-17T13:32:00.000Z", note: "", lines: [{ lineId: "l2", qty: 2 }] }],
+    deliveries: [{ id: "d1", type: "sale", date: "2026-10-17T13:32:00.000Z", note: "", lines: [{ lineId: "l2", qty: 2 }] }],
   });
+  const parts = api.invoiceParts(inv);
+  assert.equal("deliveries" in parts, false, "no delivery section is made any more");
   const list = api.printItems(inv);
-  const delivery = list.find((x) => x.kind === "flow" && /DELIVERY HISTORY/.test(x.build(x.entries, false)));
-  assert.ok(delivery, "a partly delivered invoice has a delivery history section");
-  assert.match(delivery.lead, /inv-delivery-status/);
-  assert.equal(delivery.entries.length, 1);
+  assert.equal(list.some((x) => x.kind === "flow" && /DELIVERY HISTORY/.test(x.build(x.entries, false))), false, "no flowing delivery history");
+  assert.match(list[2].html, /inv-statuses/, "payment and delivery status share one block");
+  assert.match(list[2].html, /inv-delivery-status/);
+  assert.match(list[2].html, /DELIVERY: PARTIALLY DELIVERED/);
+  assert.doesNotMatch(api.invoiceHtml(inv), /DELIVERY HISTORY|dlv-table|<table class="dlv/);
 });

@@ -30,6 +30,7 @@ function pinnedRules() {
 // Pinned on purpose. None of these is a form action bar.
 const ALLOWED = [
   "invoices.css: .invoice-table th:last-child, .invoice-table td:last-child", // narrow screens: the Actions column stays at the edge of the table's own sideways scroll
+  "sell.css: .inv-zoom",                                                        // the full-screen invoice preview: a viewer the person opens by double-clicking the preview, not an action bar
   "stock.css: .stock-table thead th",                                           // column headings of the long lists (they hold sort buttons only)
   "style.css: .combo-foot",                                                     // "Add a new product" at the foot of the product dropdown, inside that list's own scroll box
   "style.css: .toast",                                                          // short message that fades away

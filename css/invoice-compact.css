@@ -61,6 +61,10 @@ html .inv-summary .inv-totals .refund td { border-top: 0; }
 /* The payment status ends the row: letter-spaced capitals like the "INVOICE" title, no frame. */
 html .inv-summary .inv-status { display: flex; flex: 1 0 auto; align-items: flex-end; justify-content: flex-end; margin: 0; padding: 0 0 4px 8px; text-align: end; white-space: nowrap; }
 html .inv-summary .inv-status span { padding: 0; border: 0; background: none; color: #000; font-size: 8pt; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+/* The delivery status sits BESIDE the payment status, on the same line: it takes no more height than the payment status alone did.
+   (What was handed over per product is under each quantity; the delivery log itself is never printed on the invoice.) */
+html .inv-summary .inv-statuses { display: flex; flex: 1 0 100%; flex-wrap: wrap; align-items: flex-end; justify-content: flex-end; gap: 0 14px; }
+html .inv-summary .inv-statuses .inv-status { flex: 0 0 auto; }
 
 /* ---------- Sections under the products: less air between them ---------- */
 
@@ -68,7 +72,6 @@ html .inv-summary .inv-status span { padding: 0; border: 0; background: none; co
 .inv-sheets .inv-payments { margin-top: 10px; padding-top: 6px; }
 .inv-sheets .inv-payments h3 { margin-bottom: 3px; }
 .inv-sheets .inv-pay { padding: 2px 0; font-size: 10pt; }
-.inv-sheets .inv-delivery-status { margin-top: 6px; }
 
 /* Two rows: the breakdown, then the total, what was paid and what is left. An amount never wraps. */
 html .inv-summary .inv-totals tbody::after { content: ""; order: 1; flex-basis: 100%; }

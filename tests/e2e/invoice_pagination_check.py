@@ -86,7 +86,7 @@ def summary_together(pages, keys=SUMMARY):
     return all(len(v) == 1 for v in where.values()) and len(total_page) == 1 and len({v[0] for v in where.values()} | {total_page[0]}) == 1
 
 def product_numbers(pages):
-    # a product row starts a line with its number (delivery history lines mention products too, in the middle of a line)
+    # a product row starts a line with its number
     return [[int(n) for n in re.findall(r"^P(\d{3})\b", p["text"], re.M)] for p in pages]
 
 def every_product_once(pages, n):
@@ -256,14 +256,15 @@ with sync_playwright() as p:
     check(abs(pdf[0]["w"] - 148 * MM) < 2 and inside_margins(pdf, side_mm=9, top_mm=9, bottom_mm=5) and numbering_ok(pdf) and continuation_ok(pdf) and summary_together(pdf) and every_product_once(pdf, 30),
           "9. A5: %d pages, margins, numbering, continuation header, summary whole, all products" % len(pdf))
 
-    # Other shapes: French, delivery history, second customer, a logo (measured while it loads).
+    # Other shapes: French, delivery status, second customer, a logo (measured while it loads).
     pdf = print_invoice(page, "10-french", {"items": 30, "payments": 2}, language="fr")
     check(len(pdf) >= 2 and all(f"Page {i + 1} sur {len(pdf)}" in p["text"] for i, p in enumerate(pdf)) and all("FACTURE — SUITE" in p["text"] for p in pdf[1:]) and "CONTINUED" not in " ".join(p["text"] for p in pdf),
           "10. French: 'Page i sur N' on every page, 'FACTURE — SUITE' on every later page (%d pages)" % len(pdf))
     check(summary_together(pdf, SUMMARY_FR) and every_product_once(pdf, 30), "10. French: the whole summary is on one page and every product appears once")
-    pdf = print_invoice(page, "10-delivery", {"items": 16, "payments": 2, "deliveries": [1] * 30})
-    check(len(pdf) >= 2 and every_product_once(pdf, 16) and numbering_ok(pdf) and inside_margins(pdf) and no_overlap(pdf) and "DELIVERY HISTORY" in " ".join(p["text"] for p in pdf),
-          "10. delivery history flows with its status label (%d pages)" % len(pdf))
+    pdf = print_invoice(page, "10-delivery", {"items": 40, "payments": 2, "deliveries": [1] * 30})
+    text = " ".join(p["text"] for p in pdf)
+    check(len(pdf) >= 2 and every_product_once(pdf, 40) and numbering_ok(pdf) and inside_margins(pdf) and no_overlap(pdf) and "DELIVERY HISTORY" not in text and "DELIVERY: " in pdf[-1]["text"],
+          "10. the delivery is one compact status in the summary (no delivery history on the invoice) (%d pages)" % len(pdf))
     pdf = print_invoice(page, "10-second-customer", {"items": 28, "payments": 1, "secondCustomer": "Builder Co"})
     check(continuation_ok(pdf, customer="Yacine Benali / Builder Co"), "10. continuation header names both customers")
     page.evaluate("l => { state.settings.logo = l; }", LOGO)

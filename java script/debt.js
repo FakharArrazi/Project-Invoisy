@@ -246,9 +246,56 @@
       .map((tr) => ({ number: tr.targetInvoiceNumber, amount: tr.amount }));
   }
 
+  /* ---------- Invoices tied together by carried debt ----------
+     The customer's name can be corrected on an invoice that carries debt forward, and then it must be corrected on the invoices that were
+     reported into it as well (the ledger only lets debt move between invoices of the SAME customer). Which invoices those are comes from the
+     real links only: the ledger records and the carried-forward lines. Never from "the same name": another customer who happens to share the
+     name has no link and is never touched. */
+
+  // The ids of the invoices connected to `seedIds` through carried debt, in both directions and as far as the links go: the invoices that
+  // carried a balance onto one of them, and the invoices that took a balance from one of them. The invoices given are part of the result.
+  // Oldest first. Ids that are not an invoice are ignored.
+  function linkedInvoiceIds(seedIds, invoices, transfers) {
+    const byId = new Map((invoices || []).map((inv) => [inv.id, inv]));
+    const near = new Map();
+    const link = (a, b) => {
+      if (!a || !b || a === b || !byId.has(a) || !byId.has(b)) return;
+      if (!near.has(a)) near.set(a, new Set());
+      if (!near.has(b)) near.set(b, new Set());
+      near.get(a).add(b);
+      near.get(b).add(a);
+    };
+    for (const tr of transfers || []) link(tr.sourceInvoiceId, tr.targetInvoiceId);
+    for (const inv of invoices || []) for (const line of V.carriedLines(inv)) link(line.sourceInvoiceId, inv.id);
+    const seen = new Set();
+    const queue = (seedIds || []).filter((id) => byId.has(id));
+    while (queue.length) {
+      const id = queue.pop();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      for (const next of near.get(id) || []) if (!seen.has(next)) queue.push(next);
+    }
+    return [...seen].sort((a, b) => V.invoiceSequence(byId.get(a).invoiceNumber) - V.invoiceSequence(byId.get(b).invoiceNumber));
+  }
+
+  // New copies of the invoices `ids` with ONE change: the customer's name. Everything else (id, number, items, payments, deliveries,
+  // totals, carried lines, customer id, phone and address) is the very same data. An invoice that already has the name is left out.
+  function renamedInvoices(ids, invoices, name) {
+    const wanted = new Set(ids || []);
+    const out = [];
+    for (const inv of invoices || []) {
+      if (!wanted.has(inv.id)) continue;
+      const customer = inv.customer || {};
+      if (customer.name === name) continue;
+      out.push({ ...inv, customer: { ...customer, name } });
+    }
+    return out;
+  }
+
   globalThis.Debt = {
     outstanding, directory, suggest, resolve, identityOf, customerIdFor,
     draftTotal, allocationProblem, addToDraft, removeFromDraft, syncDraft, draftProblems, buildTransfers, carriedTo,
+    linkedInvoiceIds, renamedInvoices,
     MIN_CHARS,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = globalThis.Debt;
