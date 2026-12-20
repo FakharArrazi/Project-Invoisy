@@ -292,10 +292,76 @@
     return out;
   }
 
+  /* ---------- The client's details ----------
+     The details that belong to the CLIENT (and not to one invoice) are the name, the phone and the address. The "builder / group" name
+     is the second customer of ONE invoice (its placeholder says so) and the delivery details belong to one delivery: neither is
+     synchronised. Changing a detail of a client who has reported invoices can be written on those invoices too (see above), and only
+     the details that really changed are written. */
+  const CLIENT_FIELDS = ["name", "phone", "address"];
+
+  const detail = (value) => String(value == null ? "" : value).trim();
+
+  // Whether two values of one client detail are the same detail: other capitals, extra spaces or another way of writing the same
+  // phone number ("0550 00 00 00", "0550000000") are not a change.
+  function sameClientDetail(field, a, b) {
+    const x = detail(a);
+    const y = detail(b);
+    if (field === "name") return V.normalizeName(x) === V.normalizeName(y);
+    if (field === "phone") {
+      const dx = x.replace(/\D/g, "");
+      const dy = y.replace(/\D/g, "");
+      return dx || dy ? dx === dy : x.toLowerCase() === y.toLowerCase();
+    }
+    return x.replace(/\s+/g, " ").toLowerCase() === y.replace(/\s+/g, " ").toLowerCase();
+  }
+
+  // The typed details against the details on record. `changes`: what was typed and differs (from may be empty: a detail that was empty
+  // and now has a value). A detail typed EMPTY never counts as a change: an empty box is not a request to erase what is on record;
+  // `cleared` lists the ones that are filled on record and empty now, so a screen that means to erase them can ask first. The name is
+  // never cleared (an empty name is the walk-in customer).
+  function clientChanges(record, typed) {
+    const changes = [];
+    const cleared = [];
+    const rec = record || {};
+    const now = typed || {};
+    for (const field of CLIENT_FIELDS) {
+      const from = detail(rec[field]);
+      const to = detail(now[field]);
+      if (!to) { if (from && field !== "name") cleared.push({ field, from }); continue; }
+      if (!sameClientDetail(field, from, to)) changes.push({ field, from, to });
+    }
+    return { changes, cleared };
+  }
+
+  // New copies of the invoices `ids` with ONLY the given client details changed: `patch` is { name?, phone?, address? } (a detail that is
+  // not in the patch is not touched; an empty value in the patch erases it, so only pass one for an erasure the person asked for).
+  // Everything else (id, number, items, payments, deliveries, totals, carried lines, the customer's id, the second customer) is the very
+  // same data. An invoice that already has the values is left out.
+  function syncedInvoices(ids, invoices, patch) {
+    const wanted = new Set(ids || []);
+    const fields = CLIENT_FIELDS.filter((f) => patch && Object.prototype.hasOwnProperty.call(patch, f));
+    const out = [];
+    for (const inv of invoices || []) {
+      if (!wanted.has(inv.id)) continue;
+      const customer = inv.customer || {};
+      const next = { ...customer };
+      let differs = false;
+      for (const field of fields) {
+        const value = detail(patch[field]);
+        if (String(customer[field] == null ? "" : customer[field]) === value) continue;
+        if (!value && !(field in customer)) continue;
+        next[field] = value;
+        differs = true;
+      }
+      if (differs) out.push({ ...inv, customer: next });
+    }
+    return out;
+  }
+
   globalThis.Debt = {
     outstanding, directory, suggest, resolve, identityOf, customerIdFor,
     draftTotal, allocationProblem, addToDraft, removeFromDraft, syncDraft, draftProblems, buildTransfers, carriedTo,
-    linkedInvoiceIds, renamedInvoices,
+    linkedInvoiceIds, renamedInvoices, CLIENT_FIELDS, sameClientDetail, clientChanges, syncedInvoices,
     MIN_CHARS,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = globalThis.Debt;

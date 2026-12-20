@@ -352,8 +352,10 @@ function newSale() {
     paidValue: "",                          // amount paid now; empty = 0 (nothing paid yet)
     identity: null,                         // the returning customer the person confirmed: { key, name, phone } (see debt.js)
     debts: [],                              // old debt to carry onto this invoice: [{ sourceInvoiceId, amount }]. Draft only until the sale is saved.
-    reported: null,                         // who the invoices on `debts` were reported for, as typed when the first one was added: { key, name, phone } (see reportedNameChange)
-    renameReported: false,                  // ticked: a new customer name is written on the reported invoices too, in the same transaction (see applySale)
+    reported: null,                         // who the invoices on `debts` were reported for: { key of their client, name, phone } (see reportedCustomer)
+    renameReported: false,                  // chosen "update all": the changed client details are written on the invoices linked to the reported ones too, in the same transaction (see applySale)
+    keepHere: false,                        // chosen "keep changes only on the current invoice": the linked invoices are left exactly as they are
+    syncClear: {},                          // editing a saved invoice: { phone: true, address: true } = a detail the person emptied AND wants emptied on the linked invoices too
   };
 }
 
@@ -1972,98 +1974,162 @@ function debtContext(sale = state.sale) {
   // Only the NAME was changed after invoices were reported onto the sale: they still belong to the customer they were reported for.
   // (Completing the sale then needs the name to be written on them as well, or put back: see validateSale.)
   if (!group) {
-    const renamed = reportedNameChange(sale);
-    if (renamed) group = renamed.group;
-    else if (reportedNameBlank(sale)) group = Validation.findGroup(debtDirectory(), sale.reported.key);
+    const kept = reportedCustomer(sale);
+    if (kept) group = kept.group;
   }
   return { invoices: state.invoices, transfers: state.debtTransfers, group, money: (n) => money(n) };
 }
 
-/* ---------- Correcting the customer's name on invoices that carry reported invoices ----------
-   A customer can be named differently on the invoice being made than on the older invoices that are reported onto it ("John" on
-   INV-000001..3, "John - Mercedes" on the new one). The ledger only lets debt move between invoices of the SAME customer, so the new
-   name has to be written on those invoices too, or the reported invoices can not stay on the sale. The person decides with one box:
-   "Also update the customer name on all reported invoices". Which invoices are meant comes from the real links (the carried-forward
-   lines and the ledger: Debt.linkedInvoiceIds), never from "everything with the same name"; only the customer's NAME of those invoices
-   changes (Debt.renamedInvoices), and the change is saved in the same transaction as the invoice (applySale / applyInvoiceEdit). */
+/* ---------- Changing the client's details on invoices that carry reported invoices ----------
+   A client can be written differently on the invoice being made than on the older invoices that are reported onto it ("John", 0550000000,
+   Annaba on INV-000001..3; "John Mercedes", 0661234567, Alger on the new one). The ledger only lets debt move between invoices of the SAME
+   client, so the new details have to be written on those invoices too, or the reported invoices can not stay on the sale. The person
+   decides: "update all" or "keep the changes only on the current invoice", and sees which details change. Which invoices are meant comes
+   from the real links (the carried-forward lines and the ledger: Debt.linkedInvoiceIds), never from "everything with the same name or
+   phone"; only the details that really changed are written (Debt.syncedInvoices: name, phone, address; an empty box never erases what is on
+   record), and the change is saved in the same transaction as the invoice (applySale / applyInvoiceEdit). */
 
 // Remembers who the reported invoices belong to when the first one is added, and forgets it when the last one is taken off.
 function rememberReportedCustomer(sale, group) {
-  if (!(sale.debts || []).length) { sale.reported = null; sale.renameReported = false; return; }
+  if (!(sale.debts || []).length) { sale.reported = null; sale.renameReported = false; sale.keepHere = false; sale.syncClear = {}; return; }
   if (sale.reported || !group) return;
   sale.reported = { key: group.keys[0], name: String(sale.customer.name || "").trim(), phone: Validation.phoneDigits(sale.customer.phone) };
 }
 
-// While the name field is emptied (to type another name), the reported invoices stay on the sale: the sale just can not be completed
-// until a name is typed (or the reported invoices are removed). Same phone as when they were reported, so still the same customer.
-function reportedNameBlank(sale = state.sale, data = state) {
-  const reported = sale.reported;
-  if (!reported || !(sale.debts || []).length) return false;
-  const normalized = Validation.normalizeName(String(sale.customer.name || "").trim());
-  if (normalized && !Validation.isWalkInName(normalized)) return false;
-  if (Validation.phoneDigits(sale.customer.phone) !== reported.phone) return false;
-  const directory = data === state ? debtDirectory() : Debt.directory(data.invoices, data.debtTransfers);
-  return Boolean(Validation.findGroup(directory, reported.key));
-}
-
 const invoiceNumbersOf = (ids, invoices) => ids.map((id) => (invoices.find((i) => i.id === id) || {}).invoiceNumber).filter(Boolean);
 
-// The name typed on the sale is not the name the reported invoices were reported for, the phone is the same, and no OTHER known customer
-// has the new name (that would be a different customer, not a correction of this one's name): { from, to, group, ids, numbers }, where
-// `ids` are the invoices linked to the reported ones through carried debt (the reported ones included). null in every other case.
-function reportedNameChange(sale = state.sale, data = state) {
+// The client the invoices reported onto the sale belong to, as long as the details typed on the sale are not those of ANOTHER known
+// customer (that would be another customer, not a correction of this one's details):
+// { group, record: the details of the latest reported invoice, ids: the invoices linked to the reported ones through carried debt (the
+// reported ones included), numbers }. null when nothing is reported or the typed details are another customer's.
+function reportedCustomer(sale = state.sale, data = state) {
   const reported = sale.reported;
   if (!reported || !(sale.debts || []).length) return null;
-  const to = String(sale.customer.name || "").trim();
-  const normalized = Validation.normalizeName(to);
-  if (!normalized || Validation.isWalkInName(normalized)) return null;
-  if (normalized === Validation.normalizeName(reported.name)) return null;
-  if (Validation.phoneDigits(sale.customer.phone) !== reported.phone) return null;
   const directory = data === state ? debtDirectory() : Debt.directory(data.invoices, data.debtTransfers);
   const group = Validation.findGroup(directory, reported.key);
   if (!group) return null;
-  for (const key of Validation.customerKeys({ name: to, phone: sale.customer.phone })) {
+  const sources = sale.debts.map((d) => data.invoices.find((i) => i.id === d.sourceInvoiceId)).filter(Boolean);
+  if (!sources.length) return null;
+  const latest = sources.reduce((best, inv) => (Validation.invoiceSequence(inv.invoiceNumber) >= Validation.invoiceSequence(best.invoiceNumber) ? inv : best), sources[0]);
+  const record = latest.customer || {};
+  const typed = sale.customer || {};
+  // What the sale would be recorded under: what was typed, and for an empty box the details on record.
+  const identity = { name: String(typed.name || "").trim() || record.name, phone: String(typed.phone || "").trim() || record.phone };
+  for (const key of Validation.customerKeys(identity)) {
     const other = Validation.findGroup(directory, key);
     if (other && other !== group && !other.keys.some((k) => group.keys.includes(k))) return null;
   }
-  const ids = Debt.linkedInvoiceIds(sale.debts.map((d) => d.sourceInvoiceId), data.invoices, data.debtTransfers);
-  return { from: reported.name, to, group, ids, numbers: invoiceNumbersOf(ids, data.invoices) };
+  const ids = Debt.linkedInvoiceIds(sources.map((i) => i.id), data.invoices, data.debtTransfers);
+  return { group, record, ids, numbers: invoiceNumbersOf(ids, data.invoices) };
 }
 
-// What the "also update the customer name" box offers right now: { from, to, numbers } or null (the box is hidden).
-//   - on a sale being prepared: the name was changed after invoices were reported onto it;
-//   - on a saved invoice being edited: the name was changed on an invoice that is linked to others through carried debt.
-function renameOption() {
+// While the name box is emptied (to type another name) the reported invoices stay on the sale: it just can not be completed until a name
+// is typed (or the reported invoices are removed).
+function reportedNameBlank(sale = state.sale, data = state) {
+  const normalized = Validation.normalizeName(String((sale.customer || {}).name || "").trim());
+  if (normalized && !Validation.isWalkInName(normalized)) return false;
+  return Boolean(reportedCustomer(sale, data));
+}
+
+// What is offered to the person: the details that changed ({ field, from, to }), the ones emptied ({ field, from }), the invoices that
+// would get them. `from` / `to` are the name before and after (what the name-only wording shows).
+function syncSummary(changes, cleared, base, typedName) {
+  const name = changes.find((c) => c.field === "name");
+  return {
+    ...base, changes, cleared,
+    nameOnly: changes.length === 1 && name && !cleared.length,
+    from: name ? name.from : String((base.record || {}).name || ""), to: name ? name.to : typedName,
+  };
+}
+
+// The details typed on the sale that differ from those of the reported invoices; null when nothing differs or nothing is reported.
+function reportedClientChange(sale = state.sale, data = state) {
+  const base = reportedCustomer(sale, data);
+  if (!base) return null;
+  const { changes } = Debt.clientChanges(base.record, sale.customer);
+  return changes.length ? syncSummary(changes, [], base, String((sale.customer || {}).name || "").trim()) : null;
+}
+const reportedNameChange = reportedClientChange;   // the name was the first detail to be synchronised
+
+// What the box under the customer fields offers right now, or null (the box is hidden):
+//   - on a sale being prepared: details changed after invoices were reported onto it;
+//   - on a saved invoice being edited: details changed on an invoice that is linked to others through carried debt.
+function syncOption() {
   if (state.invoiceEdit) {
     const inv = state.invoices.find((i) => i.id === state.invoiceEdit.id);
     if (!inv) return null;
-    const to = editedCustomer(inv, state.sale).name;
-    const from = (inv.customer && inv.customer.name) || "";
-    if (!to || to === WALK_IN || to === from) return null;
     const ids = Debt.linkedInvoiceIds([inv.id], state.invoices, state.debtTransfers).filter((id) => id !== inv.id);
-    return ids.length ? { from, to, numbers: invoiceNumbersOf(ids, state.invoices) } : null;
+    if (!ids.length) return null;
+    const { changes, cleared } = Debt.clientChanges(inv.customer, state.sale.customer);
+    if (!changes.length && !cleared.length) return null;
+    return syncSummary(changes, cleared, { record: inv.customer || {}, ids, numbers: invoiceNumbersOf(ids, state.invoices), edit: true }, String(state.sale.customer.name || "").trim());
   }
-  const change = reportedNameChange();
-  return change ? { from: change.from, to: change.to, numbers: change.numbers } : null;
+  return reportedClientChange();
+}
+const renameOption = syncOption;
+
+// What is written on the linked invoices: the details that changed, and the emptied ones the person asked to empty too.
+function syncPatch(option, sale) {
+  const patch = {};
+  for (const c of option.changes) patch[c.field] = c.to;
+  for (const c of option.cleared) if (sale.syncClear && sale.syncClear[c.field]) patch[c.field] = "";
+  return patch;
+}
+
+const syncChangesText = (changes) => changes.map((c) => `${t("sell." + c.field)}: ${c.from || t("debt.syncEmpty")} → ${c.to}`).join("; ");
+
+// The sale waits for a decision about the details that changed.
+function syncNeededMessage(change) {
+  const numbers = change.numbers.join(", ");
+  return change.nameOnly
+    ? t("debt.renameNeeded", { from: change.from, to: change.to, numbers })
+    : t("debt.syncNeeded", { changes: syncChangesText(change.changes), numbers });
 }
 
 let renameBoxCache = "";
 function renderRenameReported() {
   const box = $("renameReported");
   if (!box) return;
-  const option = renameOption();
+  const option = syncOption();
   if (!option) { box.hidden = true; if (renameBoxCache) { box.innerHTML = ""; renameBoxCache = ""; } return; }
-  const html = `<label class="check"><input type="checkbox" id="renameReportedBox"${state.sale.renameReported ? " checked" : ""} aria-label="${esc(t("debt.renameLinkedAria"))}"> <span>${esc(t("debt.renameLabel"))}</span></label>` +
-    `<p class="muted small">${esc(t("debt.renameHint", { from: option.from, to: option.to, numbers: option.numbers.join(", ") }))}</p>`;
+  const sale = state.sale;
+  const numbers = option.numbers.join(", ");
+  const detail = (c) => `<strong>${esc(t("sell." + c.field))}:</strong> `;
+  const changed = option.changes.map((c) => `<li>${detail(c)}${esc(c.from || t("debt.syncEmpty"))} → ${esc(c.to)}</li>`);
+  const emptied = option.cleared.map((c) => `<li>${detail(c)}${esc(c.from)} → ${esc(t("debt.syncEmpty"))}` +
+    `<label class="check sync-clear"><input type="checkbox" data-sync-clear="${c.field}"${sale.syncClear && sale.syncClear[c.field] ? " checked" : ""}> <span>${esc(t("debt.syncClearLabel", { field: t("sell." + c.field).toLowerCase() }))}</span></label></li>`);
+  const html = `<p class="sync-title"><strong>${esc(t("debt.syncTitle"))}</strong> ${esc(t("debt.syncQuestion", { numbers }))}</p>` +
+    `<ul class="sync-changes">${changed.concat(emptied).join("")}</ul>` +
+    `<div role="radiogroup" aria-label="${esc(t("debt.renameLinkedAria"))}">` +
+    `<label class="check"><input type="radio" name="syncChoice" id="renameReportedBox"${sale.renameReported ? " checked" : ""}> <span>${esc(t(option.nameOnly ? "debt.renameLabel" : "debt.syncAllLabel"))}</span></label>` +
+    `<label class="check"><input type="radio" name="syncChoice" id="renameKeepBox"${sale.keepHere ? " checked" : ""}> <span>${esc(t("debt.syncKeepLabel"))}</span></label></div>` +
+    `<p class="muted small">${esc(option.nameOnly ? t("debt.renameHint", { from: option.from, to: option.to, numbers }) : t("debt.syncHint", { numbers }))}</p>`;
   box.hidden = false;
   // Only touched when it changed, so the box under the person's finger is not replaced.
   if (html !== renameBoxCache) { box.innerHTML = html; renameBoxCache = html; }
 }
 
+function afterSyncChoice() {
+  showError("saleError", "");
+  if (state.invoiceEdit) refreshLive();
+  renderRenameReported();
+}
+// "Update all": the changed details are written on the linked invoices too. (false puts the decision back to "not decided yet".)
 function setRenameReported(on) {
   state.sale.renameReported = Boolean(on);
-  showError("saleError", "");
-  if (state.invoiceEdit) { refreshLive(); } else { renderRenameReported(); }
+  if (on) state.sale.keepHere = false;
+  afterSyncChoice();
+}
+// "Keep changes only on the current invoice": the linked invoices stay exactly as they are.
+function setKeepHere(on) {
+  state.sale.keepHere = Boolean(on);
+  if (on) state.sale.renameReported = false;
+  afterSyncChoice();
+}
+// An emptied detail is only emptied on the linked invoices when the person says so.
+function setSyncClear(field, on) {
+  state.sale.syncClear = { ...(state.sale.syncClear || {}), [field]: Boolean(on) };
+  afterSyncChoice();
 }
 
 function paidError() {
@@ -2114,10 +2180,8 @@ function validateSale() {
   errors.push(...Debt.draftProblems(state.sale.debts, debtContext()));
   // The name was changed after invoices were reported onto the sale: they can only stay on it when their name is changed too
   // (or the name is put back). Nothing is dropped behind the person's back: the sale just waits for the decision.
-  const renamed = reportedNameChange();
-  if (renamed && !state.sale.renameReported && !confirmedGroupOf(state.sale)) {
-    errors.push(t("debt.renameNeeded", { from: renamed.from, to: renamed.to, numbers: renamed.numbers.join(", ") }));
-  }
+  const changed = reportedClientChange();
+  if (changed && !state.sale.renameReported && !state.sale.keepHere && !confirmedGroupOf(state.sale)) errors.push(syncNeededMessage(changed));
   if (reportedNameBlank()) errors.push(t("debt.renameNoName", { from: state.sale.reported.name }));
   return errors;
 }
@@ -2377,16 +2441,16 @@ function applySale(d, sale) {
   const resolved = Debt.resolve(sale.customer, Debt.directory(d.invoices, d.debtTransfers), sale.identity);
   let group = resolved.status === "confirmed" ? resolved.group : null;
   let customerId = Debt.customerIdFor(resolved);
-  // The name typed on the sale is not the one the reported invoices were reported for: with the box ticked it is written on the invoices
-  // linked to them as well (below, in this same transaction); without it the sale is refused, nothing is saved and nothing is renamed.
-  const renamed = (sale.debts || []).length ? reportedNameChange(sale, d) : null;
-  if (!group && reportedNameBlank(sale, d)) return { error: t("debt.renameNoName", { from: sale.reported.name }) };
-  if (renamed && !sale.renameReported && !group) {
-    return { error: t("debt.renameNeeded", { from: renamed.from, to: renamed.to, numbers: renamed.numbers.join(", ") }) };
-  }
-  if (renamed && sale.renameReported && !group) {
-    group = renamed.group;
-    customerId = group.ids[0] || "cust-" + uid();
+  // The details typed on the sale are not those the reported invoices were reported for (another name, phone or address of the same
+  // client): with "update all" they are written on the invoices linked to the reported ones as well (below, in this same transaction);
+  // with "keep only here" the linked invoices stay as they are; with no decision the sale is refused: nothing is saved or changed.
+  const kept = (sale.debts || []).length ? reportedCustomer(sale, d) : null;
+  const change = kept ? reportedClientChange(sale, d) : null;
+  if (kept && !group) {
+    if (reportedNameBlank(sale, d)) return { error: t("debt.renameNoName", { from: sale.reported.name }) };
+    if (change && !sale.renameReported && !sale.keepHere) return { error: syncNeededMessage(change) };
+    group = kept.group;
+    customerId = group.ids[0] || (change && sale.renameReported ? "cust-" + uid() : "");
   }
   if (customerId) invoice.customer.id = customerId;
   if ((sale.debts || []).length) {
@@ -2396,9 +2460,12 @@ function applySale(d, sale) {
     invoice.carriedForward = carried.lines;
     d.debtTransfers.push(...carried.transfers);
   }
-  if (renamed && sale.renameReported) {
-    for (const copy of Debt.renamedInvoices(renamed.ids, d.invoices, invoice.customer.name)) d.invoices[d.invoices.findIndex((i) => i.id === copy.id)] = copy;
+  if (change && sale.renameReported) {
+    for (const copy of Debt.syncedInvoices(change.ids, d.invoices, syncPatch(change, sale))) d.invoices[d.invoices.findIndex((i) => i.id === copy.id)] = copy;
   }
+  // The reported invoices and this one must still be one client (the ledger only moves debt inside a client): say so plainly instead of
+  // leaving it to the database to refuse.
+  if (kept && Validation.ledgerProblems(d.invoices.concat(invoice), d.debtTransfers).length) return { error: t("debt.syncBlocked", { numbers: kept.numbers.join(", ") }) };
   // Stock goes down by what was sold converted to each product's stock unit (never by the typed quantity).
   for (const [productId, total] of needs.totals) {
     const p = findProduct(productId, d);
@@ -3152,14 +3219,17 @@ function planInvoiceEdit(d, invoiceId, edit) {
   const adjustChanged = !sameAdjust(adjust.discountType, adjust.discountValue, before.discountType, before.discountValue);
 
   const updated = { ...inv, customer: editedCustomer(inv, sale), items };
-  // The customer's new name, also on the invoices linked to this one through carried debt (the ones reported into it, and the ones it was
-  // reported into): only when the box was ticked, only their customer name, and saved in the same transaction (applyInvoiceEdit).
-  const nameChanged = updated.customer.name !== ((inv.customer && inv.customer.name) || "");
+  // The client's new details, also on the invoices linked to this one through carried debt (the ones reported into it, and the ones it was
+  // reported into): only when "update all" was chosen, only the details that changed (and the emptied ones the person asked to empty too),
+  // and saved in the same transaction (applyInvoiceEdit). `keepHere` and no decision leave the linked invoices exactly as they are.
+  const { changes, cleared } = Debt.clientChanges(inv.customer, sale.customer);
+  const nameOnly = changes.length === 1 && changes[0].field === "name" && !cleared.length;
+  const linkedIds = () => Debt.linkedInvoiceIds([invoiceId], d.invoices, d.debtTransfers).filter((id) => id !== invoiceId);
   let renamed = [];
-  if (sale.renameReported && nameChanged) {
-    if (!updated.customer.name || updated.customer.name === WALK_IN) return { error: t("debt.renameNoName", { from: (inv.customer && inv.customer.name) || "" }) };
-    const linked = Debt.linkedInvoiceIds([invoiceId], d.invoices, d.debtTransfers).filter((id) => id !== invoiceId);
-    renamed = Debt.renamedInvoices(linked, d.invoices, updated.customer.name);
+  if (sale.renameReported && (changes.length || cleared.length)) {
+    const oldName = (inv.customer && inv.customer.name) || "";
+    if (updated.customer.name !== oldName && (!updated.customer.name || updated.customer.name === WALK_IN)) return { error: t("debt.renameNoName", { from: oldName }) };
+    renamed = Debt.syncedInvoices(linkedIds(), d.invoices, syncPatch({ changes, cleared }, sale));
   }
   const second = secondCustomerName(sale);
   if (second) updated.secondCustomer = { name: second }; else delete updated.secondCustomer;
@@ -3219,10 +3289,14 @@ function planInvoiceEdit(d, invoiceId, edit) {
   const after = new Map([[invoiceId, updated], ...renamed.map((r) => [r.id, r])]);
   const ledger = Validation.ledgerProblems(d.invoices.map((i) => after.get(i.id) || i), d.debtTransfers || []);
   if (ledger.length) {
-    // The name was changed on an invoice that is linked to others through carried debt and the box is not ticked: say what to do.
-    const linked = nameChanged && !sale.renameReported ? Debt.linkedInvoiceIds([invoiceId], d.invoices, d.debtTransfers).filter((id) => id !== invoiceId) : [];
+    // The details were changed on an invoice that is linked to others through carried debt and the others were not updated: say what to do.
+    const linked = changes.length && !sale.renameReported ? linkedIds() : [];
     if (linked.length) {
-      return { ...result, error: t("debt.renameNeeded", { from: (inv.customer && inv.customer.name) || "", to: updated.customer.name, numbers: invoiceNumbersOf(linked, d.invoices).join(", ") }) };
+      const numbers = invoiceNumbersOf(linked, d.invoices).join(", ");
+      const message = sale.keepHere ? t("debt.syncBlocked", { numbers })
+        : nameOnly ? t("debt.renameNeeded", { from: (inv.customer && inv.customer.name) || "", to: updated.customer.name, numbers })
+        : t("debt.syncNeeded", { changes: syncChangesText(changes), numbers });
+      return { ...result, error: message };
     }
     return { ...result, error: ledger[0] };
   }
@@ -6132,7 +6206,11 @@ function bindEvents() {
   // Double-click (or double-tap) on the invoice preview opens it full screen, to zoom in and look closely (preview-zoom.js).
   if (typeof PreviewZoom !== "undefined") PreviewZoom.attach($("invoice"));
   $("renameReported").addEventListener("change", (e) => {
-    if (e.target && e.target.id === "renameReportedBox") setRenameReported(e.target.checked);
+    const box = e.target;
+    if (!box) return;
+    if (box.id === "renameReportedBox") setRenameReported(box.checked);
+    else if (box.id === "renameKeepBox") setKeepHere(box.checked);
+    else if (box.dataset && box.dataset.syncClear) setSyncClear(box.dataset.syncClear, box.checked);
   });
   // Custom items: the button on the Sell page and its dialog (an item that is not in Stock, added to this invoice only).
   $("addCustomItem").addEventListener("click", () => openCustomDialog());
@@ -6626,7 +6704,7 @@ if (globalThis.__INVOISY_TEST_EXPORTS__) {
     settingsProblem: Validation.settingsProblem,
     Validation,
     Debt,
-    debtView, debtNoticeHtml, renderDebtUi, renderSaleDebts, renderRenameReported, setRenameReported, reportedNameChange, renameOption, renderSuggestions, onCustomerTyped, onCustomerSettled, pickCustomer,
+    debtView, debtNoticeHtml, renderDebtUi, renderSaleDebts, renderRenameReported, setRenameReported, setKeepHere, setSyncClear, reportedNameChange, reportedClientChange, renameOption, syncOption, renderSuggestions, onCustomerTyped, onCustomerSettled, pickCustomer,
     dismissDebtNotice, showDebtNoticeAgain, addDebtToSale, removeDebtFromSale, onDebtDataChanged, debtContext,
     openDebtDialog, closeDebtDialog, confirmDebtDialog, collectDebtPicks, updateDebtDialogTotals, debtDialogRowsData,
     saleDue, saleCarried, draftCarriedLines, carriedToNumbers,

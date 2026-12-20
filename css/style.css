@@ -485,6 +485,11 @@ html[data-currency-unit="centimes"] :is(.invoice, #invoicePages) .inv-carried-ta
 .rename-reported .check { display: flex; align-items: flex-start; gap: 8px; font-weight: 600; }
 .rename-reported .check input { margin-top: 3px; }
 .rename-reported p { margin: 4px 0 0; padding-inline-start: 26px; }
+.rename-reported .sync-title { margin: 0 0 4px; }
+.rename-reported .sync-changes { list-style: none; margin: 4px 0 8px; padding: 0; }
+.rename-reported .sync-changes li { padding: 2px 0; }
+.rename-reported .sync-clear { margin-top: 2px; padding-inline-start: 4px; font-weight: 400; }
+.rename-reported [role="radiogroup"] { display: grid; gap: 4px; }
 
 .debt-dialog { width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 24px); padding: 18px 20px; border: 1px solid var(--border-strong); border-radius: 8px; color: var(--text); background: var(--panel); }
 .debt-dialog::backdrop { background: rgba(0, 0, 0, 0.4); }

@@ -205,12 +205,12 @@ test("a typo in the new name and then the same name with different capitals is s
   assert.deepEqual(plain(app.api.validateSale()), []);
 });
 
-test("another phone is another customer: the reported invoices come off, as before", async () => {
+test("the name AND phone of another existing customer are another customer: the reported invoices come off, as before", async () => {
   const { app, productId } = await johnWithThreeDebts();
   const before = plain(invoices(app));
   reportAndRename(app, productId, "John - Mercedes");
-  app.api.getSale().customer.phone = "0666 00 00 00";
-  app.api.onCustomerTyped("phone");
+  Object.assign(app.api.getSale().customer, { name: "Karim Benali", phone: "0661 00 00 01" });
+  app.api.onCustomerTyped("name");
   app.api.renderSaleDebts();
   assert.deepEqual(plain(app.api.getSale().debts), []);
   assert.equal(app.api.getSale().reported, null);
@@ -417,7 +417,7 @@ test("the box is not shown for an invoice that has no link to others, and the ti
   assert.equal(app.api.getSale().renameReported, false, "an edit always starts with the box unticked");
 });
 
-test("an edit that does not change the name never renames anything, even with the box ticked", async () => {
+test("an edit that changes only the address never touches the names or phones of the linked invoices, even with the box ticked", async () => {
   const { app, saved } = await savedWithThreeReported();
   const before = plain(invoices(app));
   assert.equal(app.api.startEditInvoice(saved.id).error, undefined);
@@ -425,7 +425,12 @@ test("an edit that does not change the name never renames anything, even with th
   app.api.getSale().customer.address = "Sétif";
   await app.api.saveInvoiceEdit();
   assert.equal(byNumber(app, "INV-000007").customer.address, "Sétif");
-  assert.deepEqual(plain(invoices(app).slice(0, 6)), before.slice(0, 6));
+  for (const n of ["INV-000001", "INV-000002", "INV-000003"]) {
+    assert.equal(byNumber(app, n).customer.address, "Sétif", n);
+    assert.equal(byNumber(app, n).customer.name, "John", n);
+    assert.equal(byNumber(app, n).customer.phone, before.find((i) => i.invoiceNumber === n).customer.phone, n);
+  }
+  assert.deepEqual(plain(invoices(app).slice(3, 6)), before.slice(3, 6), "the invoices that are not linked are not touched");
 });
 
 /* ---------- The helpers ---------- */
