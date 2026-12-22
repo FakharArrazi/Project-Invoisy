@@ -26,7 +26,7 @@ def text(page, sel):
     return page.inner_text(sel).strip()
 
 def digits(s):
-    """'1,890,000 centimes' -> 1890000.0 (the first number in a text, any grouping)."""
+    """'1,890,000 CT' -> 1890000.0 (the first number in a text, any grouping)."""
     m = re.search(r"[\d][\d,  ]*(?:\.\d+)?", s)
     return float(re.sub(r"[,  ]", "", m.group(0))) if m else None
 
@@ -115,7 +115,7 @@ with sync_playwright() as p:
     panel = page.locator(".panel", has=page.locator("#currencyUnitDinars"))
     check(panel.locator("h2").inner_text().strip() == "Currency display", "Settings has a 'Currency display' section")
     labels = [l.strip() for l in panel.locator("label").all_inner_texts()]
-    check(labels == ["Dinars (DA)", "Centimes (centimes)"], "its two options: " + str(labels))
+    check(labels == ["DA", "CT"], "its two options: " + str(labels))
     check(page.is_checked("#currencyUnitDinars") and not page.is_checked("#currencyUnitCentimes"), "Dinars (DA) is selected by default")
     check(page.locator("#currencyUnitDinars").evaluate("e => e.closest('.radio-row') !== null") and page.locator("#paperA4").evaluate("e => e.closest('.radio-row') !== null"), "it uses the same radio row as A4 / A5")
     check(page.evaluate("document.documentElement.dataset.currencyUnit") == "dinars", "the page knows it is in dinars mode")
@@ -131,7 +131,7 @@ with sync_playwright() as p:
     wait_invoice_shown(page, "INV-000001")
     inv_dinars = page.inner_text("#invoice")
     total_da = digits(text(page, "#invoice .grand td:last-child"))
-    check("DA" in inv_dinars and "centimes" not in inv_dinars, "the invoice shows DA by default")
+    check("DA" in inv_dinars and "CT" not in inv_dinars, "the invoice shows DA by default")
     check(total_da is not None and total_da > 0, f"the invoice total is {total_da:,.0f} DA")
     data_before = stored(page)
 
@@ -146,7 +146,7 @@ with sync_playwright() as p:
     inv_centimes = shown["text"]
     check(not re.search(r"\bDA\b", inv_centimes), "no dinar label is left on the invoice")
     check(digits(shown["grand"]) == total_da * 100, "the grand total is exactly 100 x the dinar total")
-    check("Price (centimes)" in inv_centimes and "Total (centimes)" in inv_centimes, "the column headings say centimes")
+    check("Price (CT)" in inv_centimes and "Total (CT)" in inv_centimes, "the column headings say centimes")
     check(page.evaluate("document.documentElement.dataset.currencyUnit") == "centimes", "the page knows it is in centimes mode")
     check("Boxes" in inv_centimes and "10.08" in inv_centimes and "/ m²" in inv_centimes, "quantity, area and the / m² unit are not converted")
     check(stored(page) == data_before, "the stored products, invoices and counter are byte-identical in centimes mode")
@@ -167,7 +167,7 @@ with sync_playwright() as p:
     check(page.is_checked("#currencyUnitCentimes"), "after a reload Centimes is still selected")
     page.click('.nav-btn[data-view="invoices"]')
     page.click("#invoiceBody tr >> text=View")
-    check("centimes" in text(page, "#invoice") and digits(text(page, "#invoice .grand td:last-child")) == total_da * 100, "and a saved invoice opens in centimes")
+    check("CT" in text(page, "#invoice") and digits(text(page, "#invoice .grand td:last-child")) == total_da * 100, "and a saved invoice opens in centimes")
 
     # --- Printed pages, A4 and A5: the same amounts as the preview, nothing overlapping ---
     preview_total = text(page, "#invoice .grand td:last-child")
@@ -177,7 +177,7 @@ with sync_playwright() as p:
         page.wait_for_function(f"document.documentElement.dataset.paper === '{paper.lower()}'")
         printed = print_layout(page, paper)
         check(preview_total in printed["text"], f"{paper}: the printed invoice has the same grand total as the preview ({preview_total})")
-        check("centimes" in printed["text"] and not re.search(r"\bDA\b", printed["text"]), f"{paper}: the printed invoice is in centimes only")
+        check("CT" in printed["text"] and not re.search(r"\bDA\b", printed["text"]), f"{paper}: the printed invoice is in centimes only")
         check(not printed["overlaps"] and not printed["overflow"], f"{paper}: nothing overlaps or overflows " + "; ".join(printed["overlaps"] + printed["overflow"]))
         pdf = page.pdf(format=paper, print_background=True)
         check(pdf[:4] == b"%PDF", f"{paper}: a PDF can be produced")
@@ -190,7 +190,7 @@ with sync_playwright() as p:
     page.fill("#amountPaid", "0")
     page.click("#completeSale")
     wait_invoice_shown(page, "INV-000002")
-    check("49,999,999,995,000 centimes" in text(page, "#invoice"), "a 499,999,999,950 DA invoice reads 49,999,999,995,000 centimes")
+    check("49,999,999,995,000 CT" in text(page, "#invoice"), "a 499,999,999,950 DA invoice reads 49,999,999,995,000 CT")
     for paper in ("A5", "A4"):
         page.click('.nav-btn[data-view="settings"]')
         page.check(f"#paper{paper}")

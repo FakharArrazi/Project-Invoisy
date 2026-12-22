@@ -30,7 +30,7 @@
       get() { return scale(raw(this), 1 / this._f); },
       set(v) { v = String(v ?? ""); if (v !== "" && raw(this) !== "" && Number(v) === Number(this.value)) return; put(this, scale(v, this._f)); } });
     const hint = document.createElement("small");
-    hint.className = "unit-hint"; hint.textContent = "centimes";
+    hint.className = "unit-hint"; hint.textContent = "CT";
     el.after(hint);
   }
   function date(el) {

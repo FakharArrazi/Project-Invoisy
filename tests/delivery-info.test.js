@@ -229,8 +229,8 @@ test("B: in centimes the fee and the final total read in centimes, like every ot
   const inv = await sellWithDelivery(ctx, tile, KARIM);
   await ctx.api.saveCurrencyUnit("centimes");
   const html = ctx.api.invoiceHtml(inv);
-  assert.ok(html.includes("50,000 centimes"), "500 DA = 50,000 centimes");
-  assert.ok(html.includes("1,050,000 centimes"), "10,500 DA = 1,050,000 centimes");
+  assert.ok(html.includes("50,000 CT"), "500 DA = 50,000 CT");
+  assert.ok(html.includes("1,050,000 CT"), "10,500 DA = 1,050,000 CT");
   assert.equal(invoiceById(ctx.api, inv.id).deliveryInfo.fee, 500, "stored in dinars, only the display changes");
 });
 

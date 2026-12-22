@@ -629,8 +629,8 @@ test("screens: amounts follow the currency display setting (dinars or centimes)"
   const app = await shop();
   await app.api.commit((d) => { d.settings = { ...d.settings, currencyUnit: "centimes" }; Workers.addWorker(d, { name: "Ed", startDate: "2026-01-05", salary: "1500" }, { today: "2026-01-05", now: new Date() }); });
   ui(app).draw();
-  assert.match(ui(app).rowsHtml(), /150,000 centimes/);
-  assert.match(ui(app).stripHtml(), /150,000 centimes/);
+  assert.match(ui(app).rowsHtml(), /150,000 CT/);
+  assert.match(ui(app).stripHtml(), /150,000 CT/);
   assert.equal(state(app).workers[0].salary, 1500, "stored in dinars, only shown in centimes");
 });
 

@@ -77,12 +77,12 @@ test("dinars is the default: a new installation, and saved settings that have no
 test("1 DA = 100 centimes: the amounts of the specification, in both modes", async () => {
   const app = await startedApp();
   const examples = [
-    [1, "1 DA", "100 centimes"],
-    [10, "10 DA", "1,000 centimes"],
-    [100, "100 DA", "10,000 centimes"],
-    [1000, "1,000 DA", "100,000 centimes"],
-    [1500.5, "1,500.5 DA", "150,050 centimes"],
-    [0, "0 DA", "0 centimes"],
+    [1, "1 DA", "100 CT"],
+    [10, "10 DA", "1,000 CT"],
+    [100, "100 DA", "10,000 CT"],
+    [1000, "1,000 DA", "100,000 CT"],
+    [1500.5, "1,500.5 DA", "150,050 CT"],
+    [0, "0 DA", "0 CT"],
   ];
   for (const [amount, dinars, centimes] of examples) {
     await app.api.saveCurrencyUnit("dinars");
@@ -126,27 +126,27 @@ test("the invoice shows every amount in centimes, and the same invoice in dinars
   assert.match(inDinars, /Total \(DA\)/);
   assert.match(inDinars, /<td class="num">2 Pieces<\/td><td class="num">10,000 <span class="inv-unit">\/ Piece<\/span><\/td><td class="num">20,000<\/td>/);
   for (const text of ["20,000 DA", "2,000 DA", "18,000 DA", "600 DA", "17,400 DA"]) assert.ok(inDinars.includes(text), text + " in dinars");
-  assert.ok(!inDinars.includes("centimes"));
+  assert.ok(!inDinars.includes("CT"));
 
   await app.api.saveCurrencyUnit("centimes");
   const inCentimes = shown(app, invoiceId);
-  assert.match(inCentimes, /Price \(centimes\)/);
-  assert.match(inCentimes, /Total \(centimes\)/);
+  assert.match(inCentimes, /Price \(CT\)/);
+  assert.match(inCentimes, /Total \(CT\)/);
   assert.ok(!inCentimes.includes("DA"), "no dinar label is left on the invoice");
   // Line: the quantity is untouched, the price keeps its unit, price and total are x 100.
   assert.match(inCentimes, /<td class="num">2 Pieces<\/td><td class="num">1,000,000 <span class="inv-unit">\/ Piece<\/span><\/td><td class="num">2,000,000<\/td>/);
   // Totals, payments and the remaining balance: x 100.
-  for (const text of ["2,000,000 centimes", "200,000 centimes", "1,800,000 centimes", "60,000 centimes", "1,740,000 centimes"]) {
+  for (const text of ["2,000,000 CT", "200,000 CT", "1,800,000 CT", "60,000 CT", "1,740,000 CT"]) {
     assert.ok(inCentimes.includes(text), text + " in centimes");
   }
   // Both payments of the history are there: 500 DA and 100 DA.
-  assert.ok(inCentimes.includes("50,000 centimes") && inCentimes.includes("10,000 centimes"), "each payment, in centimes");
+  assert.ok(inCentimes.includes("50,000 CT") && inCentimes.includes("10,000 CT"), "each payment, in centimes");
 
   await app.api.saveCurrencyUnit("dinars");
   assert.equal(shown(app, invoiceId), inDinars, "back to dinars: byte for byte the invoice it was");
 });
 
-test("a price per m² keeps its unit: 1,500 DA / m² reads 150,000 centimes / m²", async () => {
+test("a price per m² keeps its unit: 1,500 DA / m² reads 150,000 CT / m²", async () => {
   const app = await startedApp();
   const { id, ...values } = sampleProduct({ name: "Tile", tileSize: "60*60", coveragePerBox: 1.44, sku: "T-1", sellingPrice: 1500, priceUnit: "m2", stockUnit: "box", purchasePrice: 900, stock: 20 });
   await app.api.addProduct(values);
@@ -162,7 +162,7 @@ test("a price per m² keeps its unit: 1,500 DA / m² reads 150,000 centimes / m�
   const html = app.api.invoiceHtml(invoice);
   assert.match(html, /<td class="num">150,000 <span class="inv-unit">\/ m²<\/span><\/td>/);
   assert.match(html, /<td class="num">10 Boxes<div class="inv-sub">14\.4 m²<\/div><\/td>/, "quantity and area are not converted");
-  assert.ok(html.includes(`${(1500 * 14.4 * 100).toLocaleString("en")} centimes`), "the grand total is the m² price x area x 100");
+  assert.ok(html.includes(`${(1500 * 14.4 * 100).toLocaleString("en")} CT`), "the grand total is the m² price x area x 100");
 });
 
 test("carried-forward debt lines are converted too", async () => {
@@ -172,7 +172,7 @@ test("carried-forward debt lines are converted too", async () => {
   await app.api.saveCurrencyUnit("centimes");
   const html = app.api.invoiceHtml(withDebt);
   assert.match(html, /<td class="num">300,000<\/td>/);
-  assert.ok(html.includes("300,000 centimes"), "the carried total");
+  assert.ok(html.includes("300,000 CT"), "the carried total");
 });
 
 test("the printed pages are made from the same pieces, so they follow the same setting (A4 and A5)", async () => {
@@ -185,10 +185,10 @@ test("the printed pages are made from the same pieces, so they follow the same s
     await app.api.savePaper(paper);
     await app.api.saveCurrencyUnit("centimes");
     const printedCentimes = printed();
-    assert.ok(printedCentimes.includes("1,800,000 centimes") && printedCentimes.includes("1,740,000 centimes"), paper);
+    assert.ok(printedCentimes.includes("1,800,000 CT") && printedCentimes.includes("1,740,000 CT"), paper);
     assert.ok(!printedCentimes.includes("DA"), paper + ": no dinar label");
     // What is printed shows the same amounts as the live preview.
-    for (const amount of ["2,000,000", "1,800,000 centimes", "1,740,000 centimes", "60,000 centimes"]) {
+    for (const amount of ["2,000,000", "1,800,000 CT", "1,740,000 CT", "60,000 CT"]) {
       assert.ok(app.api.invoiceHtml(inv).includes(amount) && printedCentimes.includes(amount), `${paper}: ${amount} in preview and print`);
     }
     await app.api.saveCurrencyUnit("dinars");
@@ -201,10 +201,10 @@ test("the label and the amount stay left to right in French and Arabic", async (
   await app.api.saveCurrencyUnit("centimes");
   await app.api.saveLanguage("fr");
   const fr = shown(app, invoiceId);
-  assert.ok(fr.includes("1 800 000 centimes"), "French groups digits with a no-break space");
+  assert.ok(fr.includes("1 800 000 CT"), "French groups digits with a no-break space");
   await app.api.saveLanguage("ar");
   const ar = shown(app, invoiceId);
-  assert.ok(ar.includes("⁦") && ar.includes("centimes"), "Arabic keeps the amount in its own left-to-right run");
+  assert.ok(ar.includes("⁦") && ar.includes("CT"), "Arabic keeps the amount in its own left-to-right run");
   await app.api.saveLanguage("en");
   assert.equal(app.api.getState().settings.currencyUnit, "centimes", "changing the language does not touch it");
 });
@@ -240,7 +240,7 @@ test("payments recorded and a refund after the display was changed are in dinars
   assert.equal((await app.api.addPayment(invoiceId, "400")).error, undefined);
   const inv = savedInvoice(app, invoiceId);
   assert.deepEqual(plain(inv.payments.map((p) => p.amount)), [500, 100, 400]);
-  assert.ok(shown(app, invoiceId).includes("1,700,000 centimes"), "remaining 17,000 DA");
+  assert.ok(shown(app, invoiceId).includes("1,700,000 CT"), "remaining 17,000 DA");
   assert.equal(app.api.paymentInfo(inv).remaining, 17000);
 });
 
@@ -255,7 +255,7 @@ test("the choice is saved and restored when the application is opened again", as
   const reopened = await startedApp({ indexedDB: app.indexedDB });          // the same database, a new page load
   assert.equal(reopened.api.getState().settings.currencyUnit, "centimes");
   assert.equal(reopened.field("currencyUnitCentimes").checked, true, "the selector shows it");
-  assert.ok(reopened.api.invoiceHtml(savedInvoice(reopened, invoiceId)).includes("1,740,000 centimes"));
+  assert.ok(reopened.api.invoiceHtml(savedInvoice(reopened, invoiceId)).includes("1,740,000 CT"));
   assert.deepEqual(plain({ products: reopened.api.getState().products, invoices: reopened.api.getState().invoices, counter: reopened.api.getState().counter }), before);
 
   await reopened.api.saveCurrencyUnit("dinars");
@@ -303,7 +303,7 @@ test("a backup carries the choice, and an older backup without it restores as di
   await restored.api.importBackup(restored.file(text));
   assert.equal(restored.api.getState().settings.currencyUnit, "centimes");
   assert.equal(restored.api.getState().invoices.length, 1);
-  assert.ok(restored.api.invoiceHtml(restored.api.getInvoices()[0]).includes("1,740,000 centimes"));
+  assert.ok(restored.api.invoiceHtml(restored.api.getInvoices()[0]).includes("1,740,000 CT"));
 
   // A backup made before the setting existed has no such key: it restores as dinars and nothing else about it changes.
   const old = JSON.parse(text);

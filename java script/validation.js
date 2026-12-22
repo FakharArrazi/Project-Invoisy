@@ -29,7 +29,7 @@
   const CURRENCY_UNITS = ["dinars", "centimes"];
   const DEFAULT_CURRENCY_UNIT = "dinars";
   const CENTIMES_PER_DINAR = 100;
-  const CENTIMES_LABEL = "centimes";     // the label of an amount shown in centimes (the dinar label is the currency above)
+  const CENTIMES_LABEL = "CT";           // the label of an amount shown in centimes (the dinar label is the currency above)
   const DATA_VERSION = 1;                // version of the old invoisy-data.json file format
   const BACKUP_FORMAT_VERSION = 2;       // version of the backup file made by Export Backup (1 = before suppliers and purchases; still readable)
   const P = globalThis.Purchases;        // suppliers, purchases and supplier payments (purchases.js)
