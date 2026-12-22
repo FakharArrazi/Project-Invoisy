@@ -30,6 +30,7 @@ test("Save as PDF writes the invoice being shown to the file chosen in the Windo
     const target = path.join(out, "invoice.pdf");
     await stubDialogs(run.app, { save: target });
     await run.page.click("#pdfBtn");
+    await run.page.click("#printDocConfirm");   // which document: the delivery note is preselected
     await until(() => fs.existsSync(target) && fs.statSync(target).size > 1000, 20000, "the PDF file");
     const bytes = fs.readFileSync(target);
     assert.equal(bytes.subarray(0, 5).toString(), "%PDF-");
@@ -38,6 +39,7 @@ test("Save as PDF writes the invoice being shown to the file chosen in the Windo
       assert.match(info.stdout, /Pages:\s+1/);
       assert.match(info.stdout, /Page size:\s+(595|594|210)/, "A4");
       const text = spawnSync("pdftotext", ["-layout", target, "-"], { encoding: "utf8" }).stdout;
+      assert.match(text, /DELIVERY[\s\S]*?NOTE/);   // the longer title sits on two lines under the logo
       assert.match(text, /Everton Grey/);
       assert.match(text, /Samira Hamdi/);
       assert.match(text, /INV-\d{6}/);
@@ -47,6 +49,7 @@ test("Save as PDF writes the invoice being shown to the file chosen in the Windo
     await stubDialogs(run.app, { save: null });
     fs.rmSync(target);
     await run.page.click("#pdfBtn");
+    await run.page.click("#printDocConfirm");   // which document: the delivery note is preselected
     await new Promise((r) => setTimeout(r, 800));
     assert.equal(fs.existsSync(target), false);
   } finally { await closeAll(); remove(userData); remove(out); }

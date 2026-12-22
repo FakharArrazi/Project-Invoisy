@@ -298,7 +298,7 @@ test("the printed invoice is in French but the saved invoice data stays language
   assert.equal(invoice.payments.length, 1);
 
   const french = api.invoiceHtml(invoice);
-  assert.match(french, />FACTURE</);
+  assert.match(french, />BON DE LIVRAISON</);
   assert.match(french, /Client de passage/);
   assert.match(french, /Sous-total/);
   assert.match(french, /STATUT\u00a0: PAYÉE/);
@@ -307,7 +307,7 @@ test("the printed invoice is in French but the saved invoice data stays language
 
   useLanguage("en");
   const english = api.invoiceHtml(invoice);
-  assert.match(english, />INVOICE</);
+  assert.match(english, />DELIVERY NOTE</);
   assert.match(english, /Walk-in Customer/);
   assert.match(english, /STATUS: PAID/);
 });

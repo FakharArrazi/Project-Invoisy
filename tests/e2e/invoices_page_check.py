@@ -168,6 +168,7 @@ with sync_playwright() as p:
     check(page.get_attribute("#app", "data-view") == "sell", "View opens the invoice in the preview")
     go(page, "invoices")
     page.locator("#invoiceBody tr", has_text="INV-000004").locator("[data-action='print']").click()
+    page.click("#printDocConfirm")
     page.wait_for_function("window.__prints > 0", timeout=5000)
     check(True, "Print still prints")
     page.locator("#invoiceBody tr", has_text="INV-000004").locator("[data-action='edit']").click()

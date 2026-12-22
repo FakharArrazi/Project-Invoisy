@@ -880,6 +880,12 @@ input:disabled, select:disabled, textarea:disabled { background: #f1f3f6; color:
 /* The right column is as wide as the logo square or the title, whichever is wider; the other one is centred on it. */
 .inv-head-side { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .inv-head-side .inv-title { text-align: center; line-height: 1.15; }
+/* The box is as wide as the INVOICE title (the hidden ::before) and always two lines high, whichever document is printed. The longer
+   delivery-note title wraps inside it at a slightly smaller size, so it never moves the logo or changes where the pages break. */
+.inv-head-side .inv-title { position: relative; align-self: stretch; min-width: max-content; height: 1.65em; }
+.inv-title::before { content: attr(data-fit); display: block; height: 0; overflow: hidden; visibility: hidden; white-space: nowrap; }
+.inv-title span { position: absolute; top: 0; left: 0; right: 0; }
+.inv-title .inv-title-delivery { font-size: 0.82em; line-height: 1; }
 /* The logo box has a fixed physical size (Settings -> Store logo: width and height in cm for A4 and for A5, applied by script.js as --logo-w and
    --logo-h for the paper size in use; 3 x 3 cm on A4 and 2.5 x 2.5 cm on A5 until they are changed), so what is printed never depends on the picture: a physical unit (cm) is used on screen
    as well, which keeps the preview in the right proportion to the page. The border is part of the size (border-box); the picture is

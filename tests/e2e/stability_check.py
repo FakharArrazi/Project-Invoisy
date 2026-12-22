@@ -254,6 +254,7 @@ try:
         number = page.inner_text("#saleDoneNumber").split(" ")[0]
         live_before = live_reloads(page)
         page.click("#saleDonePrint")
+        page.click("#printDocConfirm")          # which document: the delivery note is preselected
         page.wait_for_timeout(300)
         printed = page.evaluate("window.__printed")
         check(len(printed) == printed_before + 1 and printed[-1] == number, f"Print prints the saved invoice, once ({number}; printed {printed[printed_before:]})")

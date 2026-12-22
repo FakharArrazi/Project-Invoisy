@@ -94,7 +94,7 @@ test("carried-forward debt stays its own block between the products and the summ
 test("the continuation header uses the invoice's own company, number, date and customer", () => {
   const api = load();
   const head = api.continuationHeadHtml(invoice());
-  for (const text of ["Zenith Carrelage", "INVOICE — CONTINUED", "INV-000042", "17/10/2026", "Amine Rahmani"]) assert.ok(head.includes(text), text);
+  for (const text of ["Zenith Carrelage", "DELIVERY NOTE — CONTINUED", "INV-000042", "17/10/2026", "Amine Rahmani"]) assert.ok(head.includes(text), text);
   assert.ok(!head.includes("Hedjazi") && !head.includes("INV-000018"), "no example value is hard-coded");
   const named = api.continuationHeadHtml(invoice({ secondCustomer: { name: "Builders & Co" }, business: { name: "A <b> Shop", address: "", phone: "", email: "" } }));
   assert.ok(named.includes("Amine Rahmani / Builders &amp; Co"), "both customer names, escaped");
@@ -104,7 +104,8 @@ test("the continuation header uses the invoice's own company, number, date and c
 
 test("French: continuation header and wording follow the language", () => {
   const api = load("fr");
-  assert.ok(api.continuationHeadHtml(invoice()).includes("FACTURE — SUITE"));
+  assert.ok(api.continuationHeadHtml(invoice()).includes("BON DE LIVRAISON — SUITE"));
+  assert.ok(api.continuationHeadHtml(invoice(), "invoice").includes("FACTURE — SUITE"));
   const list = api.printItems(invoice({ payments: [{ amount: 1, timestamp: "2026-10-17T14:00:00.000Z" }] }));
   assert.match(list[3].build(list[3].entries, true), /\(suite\)/);
 });

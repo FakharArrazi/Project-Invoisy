@@ -199,10 +199,13 @@ function staffPhonesHtml(phones) {
 // The company header of the printed invoice (the invoice only: the collection document keeps its own header).
 //   left column:  business name, then the phone and email it always had, then the staff contacts (one person per line), then the address
 //                 - the staff and the address print nothing at all when there are none
-//   right column: the logo square (fixed size), with the invoice title directly under it, centred on it
+//   right column: the logo square (fixed size), with the document title directly under it, centred on it
+// The title is the ONLY thing that differs between the two documents one saved invoice can be printed as: "delivery" (delivery
+// note, the default everywhere) and "invoice". It is chosen for one print and is never saved. The title box reserves the same
+// room for both (the width of the invoice title, two lines high; see css), so logo, columns and page breaks are identical.
 // The logo box is always drawn, empty or not. Its size is set in css from the width and height saved in Settings for the paper size in use
 // (applyLogoSize: 3 x 3 cm on A4 and 2.5 x 2.5 cm on A5 until they are changed), never by the image.
-function invoiceHeadHtml(biz, logoSrc) {
+function invoiceHeadHtml(biz, logoSrc, docType = "delivery") {
   const staff = Validation.businessStaff(biz).filter((c) => c.phones.length);
   const staffHtml = staff.length
     ? `<div class="inv-staff">${staff.map((c) => `<div class="inv-staff-line">${c.name ? `<span class="inv-staff-name">${esc(c.name)}:</span> ` : ""}${staffPhonesHtml(c.phones)}</div>`).join("")}</div>`
@@ -215,7 +218,7 @@ function invoiceHeadHtml(biz, logoSrc) {
         <div class="inv-head-name"><div class="inv-biz-name">${esc(biz.name)}</div>${businessPhonesHtml(biz)}${biz.email ? `<div>${esc(biz.email)}</div>` : ""}${staffHtml}${addressHtml}</div>
         <div class="inv-head-side">
           <div class="inv-logo-box">${logo}</div>
-          <div class="inv-title">${esc(t("inv.title"))}</div>
+          <div class="inv-title" data-fit="${esc(t("inv.title"))}"><span class="${docType === "invoice" ? "inv-title-invoice" : "inv-title-delivery"}">${esc(t(docType === "invoice" ? "inv.title" : "inv.deliveryTitle"))}</span></div>
         </div>
       </div>
     </header>`;
@@ -842,19 +845,21 @@ async function offerRestoreFromBackups() {
 }
 
 // Desktop only: the page as a PDF, laid out like the printed page (the same pages the Print button prints).
-function saveInvoicePdf() {
+function saveInvoicePdf(docType = "delivery") {
   if (!desktopApp) return undefined;
   return guard(async () => {
     const inv = previewedInvoice();
     const original = document.title;
     document.title = inv.invoiceNumber;
     try {
+      state.printDoc = docType;
       buildPrintPages();
       if (await desktopApp.savePdf(inv.invoiceNumber + ".pdf")) notify(t("desktop.pdfSaved"));
     } catch (e) {
       notify(t("desktop.pdfFailed", { error: errorText(e) }), "error");
     } finally {
       document.title = original;
+      state.printDoc = null;
     }
   });
 }
@@ -2557,14 +2562,17 @@ function answerSaleDone(done, action) {
       notify(t("saleDone.gone", { number: done.number }), "error");
       return { action: "print", error: true };
     }
-    try {
-      printInvoice(invoice);
-    } catch (e) {
-      // The browser refused to print. The invoice is saved and shown in the preview: Print / PDF there tries again.
-      notify(t("saleDone.printFailed", { number: done.number }), "error");
-      return { action: "print", error: true };
-    }
-    return { action: "print", invoice };
+    let failed = false;
+    choosePrintDocument((docType) => {
+      try {
+        printInvoice(invoice, docType);
+      } catch (e) {
+        // The browser refused to print. The invoice is saved and shown in the preview: Print / PDF there tries again.
+        failed = true;
+        notify(t("saleDone.printFailed", { number: done.number }), "error");
+      }
+    });
+    return failed ? { action: "print", error: true } : { action: "print", invoice };
   }
   return { action: "later" };
 }
@@ -3541,11 +3549,13 @@ function saveInvoiceEdit(options = {}) {
     // Save and print: the invoice is already saved above, and the print is of that saved invoice (never of the screen's typed values).
     if (options.print) {
       const saved = state.invoices.find((i) => i.id === edit.id);
-      try {
-        if (saved) printInvoice(saved);
-      } catch (e) {
-        notify(t("edit.printFailed", { number }), "error");
-      }
+      if (saved) choosePrintDocument((docType) => {
+        try {
+          printInvoice(saved, docType);
+        } catch (e) {
+          notify(t("edit.printFailed", { number }), "error");
+        }
+      });
     }
   });
 }
@@ -3588,7 +3598,50 @@ function printCollection(invoiceId) {
   window.print();
 }
 
-function printInvoice(invoice) {
+/* ---------- Which document to print ----------
+   Asked before every print (and Save as PDF) of an invoice, old or new, with the delivery note selected every time. The answer
+   lives in state.printDoc only while that print runs: nothing about it is stored, so the saved invoice never changes.
+   A print that bypasses the question (the browser's own menu) produces the delivery note. */
+let printAsk = null;   // set while the question is open: a second request is ignored
+
+function choosePrintDocument(run, { pdf = false } = {}) {
+  const dialog = $("printDocDialog");
+  if (typeof dialog.showModal !== "function") { run("delivery"); return; }   // no <dialog>: print the default
+  if (printAsk) return;
+  $("printDocDelivery").checked = true;
+  $("printDocInvoice").checked = false;
+  $("printDocBoth").checked = false;
+  $("printDocConfirm").textContent = t(pdf ? "desktop.savePdf" : "printDoc.print");
+  printAsk = { run };
+  dialog.showModal();
+  $("printDocDelivery").focus();
+}
+
+function answerPrintDocument(confirmed) {
+  const ask = printAsk;
+  if (!ask) return;
+  const docType = $("printDocBoth").checked ? "both" : $("printDocInvoice").checked ? "invoice" : "delivery";
+  printAsk = null;
+  $("printDocDialog").close();
+  try {
+    if (confirmed) ask.run(docType);
+  } finally {
+    resumeBackup();
+  }
+}
+
+// Ctrl+P / Cmd+P on the Sell page (where the invoice is on screen) asks the same question as the Print button.
+function onPrintShortcut(e) {
+  const isP = /^p$/i.test(e.key) || (e.code === "KeyP" && !/^[a-z]$/i.test(e.key));   // the second: non-Latin keyboards
+  if (!isP || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+  if (state.view !== "sell" || state.invoiceEdit) return;
+  e.preventDefault();
+  if (printAsk || document.querySelector("dialog[open]")) return;
+  choosePrintDocument((docType) => printInvoice(undefined, docType));
+}
+
+// Prints at once, as the given document. The screens call choosePrintDocument, which ends here.
+function printInvoice(invoice, docType = "delivery") {
   if (invoice) {
     state.previewInvoice = invoice;
     renderInvoice();
@@ -3596,7 +3649,8 @@ function printInvoice(invoice) {
   // The document title becomes the suggested file name when saving as PDF.
   const original = document.title;
   document.title = (state.previewInvoice || draftInvoice()).invoiceNumber;
-  const restore = () => { document.title = original; };
+  state.printDoc = docType;
+  const restore = () => { document.title = original; state.printDoc = null; };
   window.addEventListener("afterprint", restore, { once: true });
   try {
     window.print();
@@ -4088,7 +4142,7 @@ function cancelScheduledPreview() {
 
 // The invoice as separate pieces of markup. The preview on screen puts them together (invoiceHtml); the printed pages
 // are laid out from the same pieces (buildPrintPages), so what is printed is what the preview shows.
-function invoiceParts(inv) {
+function invoiceParts(inv, docType) {
   // Amounts are shown in the chosen unit (dinars or centimes): `cur` is the label of that unit, `amt` formats a stored amount
   // (dinars) as the number to show, `cash` as a number with its label. Quantities are never converted (`num`).
   const cur = displayCurrency(inv.currency || state.settings.currency);
@@ -4207,7 +4261,7 @@ function invoiceParts(inv) {
     ? `<div class="inv-cancelled"><strong>${esc(t("inv.cancelledBanner"))}</strong> ${esc(t("inv.cancelledOn", { date: formatDateTime(inv.cancellation.at), refund: cash(toNumber(inv.cancellation.refund)) }))}</div>`
     : "";
   return {
-    head: invoiceHeadHtml(biz, state.settings.logo),
+    head: invoiceHeadHtml(biz, state.settings.logo, docType),
     meta: invoiceMetaHtml(inv, cust),
     thead: `<thead><tr><th>${esc(t("inv.product"))}</th><th class="num">${esc(t("inv.qty"))}</th><th class="num">${esc(t("inv.price", { currency: cur }))}</th><th class="num">${esc(t("inv.lineTotal", { currency: cur }))}</th></tr></thead>`,
     cancelBanner,
@@ -4253,20 +4307,20 @@ function invoiceHtml(inv) {
 /* ---------- Printing the invoice over several pages (the layout rules are in invoice-print.js) ---------- */
 
 // The small header at the top of every printed page after the first: whose invoice this is.
-function continuationHeadHtml(inv) {
+function continuationHeadHtml(inv, docType = "delivery") {
   const biz = inv.business || Validation.businessSnapshot(state.settings);
   const cust = inv.customer || { name: WALK_IN, phone: "", address: "" };
   const second = secondCustomerName(inv);
   const customer = customerLabel(cust.name) + (second ? " / " + second : "");
   return `<div class="inv-cont-head">
       <div class="inv-cont-left"><div class="inv-cont-biz">${esc(biz.name)}</div><div class="inv-cont-sub"><span class="label">${esc(t("inv.customer"))}</span> ${esc(customer)}</div></div>
-      <div class="inv-cont-right"><div class="inv-cont-title">${esc(t("inv.continued"))}</div><div class="inv-cont-sub"><span class="label">${esc(t("inv.number"))}</span> ${esc(inv.invoiceNumber)} &nbsp; <span class="label">${esc(t("inv.date"))}</span> ${esc(formatDate(inv.date))}</div></div>
+      <div class="inv-cont-right"><div class="inv-cont-title">${esc(t(docType === "invoice" ? "inv.continued" : "inv.deliveryContinued"))}</div><div class="inv-cont-sub"><span class="label">${esc(t("inv.number"))}</span> ${esc(inv.invoiceNumber)} &nbsp; <span class="label">${esc(t("inv.date"))}</span> ${esc(formatDate(inv.date))}</div></div>
     </div>`;
 }
 
 // The invoice as the list of items invoice-print.js lays out: what stays whole, and what may continue on the next page.
-function printItems(inv) {
-  const p = invoiceParts(inv);
+function printItems(inv, docType) {
+  const p = invoiceParts(inv, docType);
   const items = [
     { kind: "block", html: p.head + p.meta + p.cancelBanner },
     { kind: "flow", lead: "", entries: p.rows, build: (rows) => invoiceTableHtml(p, rows) },
@@ -4312,13 +4366,24 @@ function buildPrintPages() {
     const inv = previewedInvoice();
     if (!inv) { clearPrintPages(); return; }
     const host = $("invoicePages");
-    InvoicePrint.paginate(host, printItems(inv), {
-      continuation: continuationHeadHtml(inv),
-      footer: (page, total) => invoiceFooterHtml(inv, page, total),
-    });
+    // "both" is two complete documents, one after the other, each with its own page numbers.
+    const chosen = state.printDoc;
+    const docs = chosen === "both" ? ["delivery", "invoice"] : [chosen || "delivery"];
+    const pages = [];
+    for (const docType of docs) {
+      InvoicePrint.paginate(host, printItems(inv, docType), {
+        continuation: continuationHeadHtml(inv, docType),
+        footer: (page, total) => invoiceFooterHtml(inv, page, total),
+      });
+      if (docs.length > 1) pages.push(...Array.from(host.children));
+    }
+    if (pages.length) {
+      host.textContent = "";
+      pages.forEach((page) => host.appendChild(page));
+    }
     document.documentElement.dataset.invoicePages = "1";
     // A logo that is still loading has no height yet, so the pages were measured too short: lay them out again once it is there.
-    host.querySelectorAll("img").forEach((img) => { if (!img.complete) img.addEventListener("load", buildPrintPages, { once: true }); });
+    host.querySelectorAll("img").forEach((img) => { if (!img.complete) img.addEventListener("load", () => { if (state.printDoc === chosen) buildPrintPages(); }, { once: true }); });
   } catch (e) {
     clearPrintPages();
   }
@@ -5885,7 +5950,7 @@ function hasUnsavedWork() {
 function backupShouldWait() {
   const debtDialog = $("debtDialog");
   const customDialog = $("customDialog");
-  return Boolean(state.saleDone) || Boolean(debtDialog && debtDialog.open) || Boolean(customDialog && customDialog.open) || hasUnsavedWork() || settingsTouched;
+  return Boolean(state.saleDone) || Boolean(printAsk) || Boolean(debtDialog && debtDialog.open) || Boolean(customDialog && customDialog.open) || hasUnsavedWork() || settingsTouched;
 }
 
 function resumeBackup() {
@@ -6334,7 +6399,10 @@ function bindEvents() {
       const first = document.querySelector("[data-collect-qty]");
       if (first) first.focus();
     }
-    else if (btn.dataset.action === "print") printInvoice(state.invoices.find((i) => i.id === id));
+    else if (btn.dataset.action === "print") {
+      const inv = state.invoices.find((i) => i.id === id);
+      choosePrintDocument((docType) => printInvoice(inv, docType));
+    }
     else if (btn.dataset.action === "edit") startEditInvoice(id);
     else if (btn.dataset.action === "delete") deleteInvoice(id);
   });
@@ -6448,8 +6516,12 @@ function bindEvents() {
   $("refundAmount").addEventListener("input", () => showError("refundError", ""));
 
   // Preview
-  $("printBtn").addEventListener("click", () => printInvoice());
-  $("pdfBtn").addEventListener("click", saveInvoicePdf);
+  $("printBtn").addEventListener("click", () => choosePrintDocument((docType) => printInvoice(undefined, docType)));
+  $("pdfBtn").addEventListener("click", () => choosePrintDocument(saveInvoicePdf, { pdf: true }));
+  $("printDocForm").addEventListener("submit", (e) => { e.preventDefault(); answerPrintDocument(true); });
+  $("printDocCancel").addEventListener("click", () => answerPrintDocument(false));
+  $("printDocDialog").addEventListener("cancel", (e) => { e.preventDefault(); answerPrintDocument(false); });
+  document.addEventListener("keydown", onPrintShortcut);
   // The sheets are scaled to the width of the panel: scale them again when the window (or the layout) changes size.
   if (typeof ResizeObserver !== "undefined") new ResizeObserver(fitPreviewSheets).observe($("invoice"));
   // The printed pages are laid out whenever the browser is about to print: the Print button, Ctrl+P or the browser menu.
@@ -6717,7 +6789,7 @@ if (globalThis.__INVOISY_TEST_EXPORTS__) {
     productSuggestions, renderProductSuggestions, useSuggestion, searchInvoices, setInvoiceSort, clearInvoiceFilters, invoiceView, planInvoiceEdit, applyInvoiceEdit, lineStockTaken, startEditInvoice, editDirty, editPlan, editPreviewInvoice, saleFromInvoice, endEdit,
     saveInvoiceEdit, cancelInvoiceEdit, recordRefund, stockAvail, renderTotals, removeFromSale, getInvoiceEdit: () => state.invoiceEdit,
     addPhoneRow, removePhoneRow, setPhoneRow, saveBusinessSettings, fillSettingsForm, businessPhonesHtml,
-    saleDoneAction, openSaleDoneDialog, getSaleDone: () => state.saleDone, printInvoice,
+    saleDoneAction, openSaleDoneDialog, getSaleDone: () => state.saleDone, printInvoice, choosePrintDocument, answerPrintDocument, onPrintShortcut, buildPrintPages,
     restoreSaleDone, rememberedSaleDone, reloadedRightAfterSave, markCommit, hasUnsavedWork,
     backupShouldWait, resumeBackup, notify, saveLanguage, savePaper, saveCurrencyUnit, applyCurrencyUnit, currencyUnit, displayAmount, displayCurrency, invoiceMoney,
     applyLogoSize, renderLogoSizeSetting, readLogoSizeFields, saveLogoSize, flushLogoSize, onLogoSizeInput, onLogoSizeChange, saveLogo,

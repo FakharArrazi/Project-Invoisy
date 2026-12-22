@@ -63,7 +63,8 @@ function loadApp(options) {
       getElementById: element,
       querySelectorAll: () => [],
       documentElement: { style: { setProperty(name, value) { this[name] = value; } }, dataset: {} },   // keeps the css variables the app sets, so tests can read them
-      body: { appendChild() {} },
+      body: { appendChild() {}, dataset: {} },
+      querySelector: () => null,
       title: "Invoisy",
       createElement: () => ({
         href: "", download: "",

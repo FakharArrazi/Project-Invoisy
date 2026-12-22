@@ -77,6 +77,7 @@ with sync_playwright() as p:
     check("reloaded right after your data was saved" not in page.inner_text("#toast"), "no reload message is shown")
 
     page.click("#saleDonePrint")
+    page.click("#printDocConfirm")          # which document: the delivery note is preselected
     page.wait_for_timeout(300)
     check(page.evaluate("window.__prints") == 1, "Print Invoice prints (once)")
     check(not page.evaluate("document.getElementById('saleDoneDialog').open"), "the dialog closes after printing")

@@ -65,7 +65,7 @@ test("header: name on the left; on the right the logo square with the invoice ti
   assert.ok(side.indexOf("inv-logo-box") < side.indexOf("inv-title"), "the title is under the logo square, in the same column");
   assert.ok(!head.slice(0, head.indexOf('class="inv-head-side"')).includes("inv-title"), "the title is no longer on the left");
   assert.match(head, /class="inv-biz-name">Hedjazi Ceramic</);
-  assert.match(head, /class="inv-title">INVOICE</, "the title keeps its wording");
+  assert.match(head, /class="inv-title-delivery">DELIVERY NOTE</, "the delivery note is the default title");
 });
 
 test("header: the logo square is always drawn, empty or not, and a logo only goes inside it", async () => {
@@ -150,7 +150,7 @@ test("staff: in Arabic every number keeps its own left-to-right order", async ()
   await api.commit((d) => { d.settings.language = "ar"; });
   const head = headOf(api, { name: "Shop", address: "", phone: "", email: "", staff: PEOPLE }, "");
   assert.ok(head.includes("\u20660550 00 00 00\u2069"), "isolated number");
-  assert.match(head, /class="inv-title">/);
+  assert.match(head, /class="inv-title" /);
 });
 
 /* ---------- Settings: saving, persistence, backup ---------- */
