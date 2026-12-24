@@ -1,0 +1,63 @@
+/* Return mode of the Sell page (Bon de retour). Same panels, fields, buttons and tables as a sale; one warm accent says
+   "this is a return, not a sale". */
+
+.sell-mode { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 8px; overflow: hidden; }
+.sell-mode button { min-height: 36px; padding: 0 16px; border: 0; background: var(--panel); color: inherit; font: inherit; font-size: 14px; cursor: pointer; }
+.sell-mode button[aria-pressed="true"] { background: var(--accent); color: #fff; font-weight: 600; }
+.sell-mode #modeReturn[aria-pressed="true"] { background: #9a4d00; }
+.sell-mode button:disabled { opacity: 0.5; cursor: default; }
+
+#view-sell.returning > .sell-add, #view-sell.returning > .sell-sale, #view-sell.returning > #editBanner { display: none; }
+.return-pane .panel { padding: 20px; }
+.return-pane h2 { font-size: 16px; margin-bottom: 12px; }
+.ret-flag { margin: 0 0 12px; padding: 10px 14px; border-inline-start: 4px solid #9a4d00; background: #fdf1e2; color: #5c2e00; border-radius: 4px; font-weight: 600; }
+
+.return-pane input[type="search"], .return-pane textarea { width: 100%; }
+.ret-history { max-height: 340px; overflow-y: auto; margin-top: 10px; }
+.ret-invoice h3 { font-size: 14px; margin: 10px 0 4px; }
+.ret-history ul, .ret-list ul, .ret-moves, .ret-stock ul { list-style: none; margin: 0; padding: 0; }
+.ret-history li, .ret-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.ret-history li > div, .ret-list li > div:first-child { flex: 1 1 220px; min-width: 0; }
+.ret-list li.selected { background: var(--accent-tint); padding-inline: 8px; }
+.ret-list .ret-cancel { display: flex; gap: 8px; flex: 1 1 100%; }
+.ret-cancel input { flex: 1; min-width: 0; }
+
+.ret-manual { margin-top: 12px; }
+.ret-manual summary { cursor: pointer; color: var(--accent); }
+.ret-manual-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; align-items: end; margin-top: 10px; }
+.ret-manual-grid label { display: block; margin: 0; }
+.ret-manual-grid input { width: 100%; }
+.ret-manual-grid .ret-wide { grid-column: 1 / -1; }
+
+.ret-table .ret-qty { grid-template-columns: 80px minmax(80px, 1fr); }
+.ret-table select, .ret-table input { max-width: 100%; }
+.totals.ret-settle { max-width: 440px; }
+.ret-cash-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.ret-targets .pay-input label { flex: 1; font-weight: 400; }
+.ret-targets .btn { margin-top: 6px; }
+.ret-sub { margin: 10px 0 0; font-weight: 600; }
+.ret-note { display: block; margin-top: 14px; }
+.totals .ret-use { display: inline-flex; gap: 6px; align-items: center; }
+
+.ret-stats { margin: 0 0 12px; max-width: 360px; }
+.ret-moves li { display: grid; grid-template-columns: 130px 1fr auto; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--border); }
+.ret-stock { margin-top: 12px; }
+.ret-stock h3 { font-size: 14px; }
+
+@media (max-width: 640px) {
+  .ret-moves li { grid-template-columns: 1fr auto; }
+  .ret-moves li > :first-child { grid-column: 1 / -1; }
+  /* The returned products stack: a table of five columns does not fit a phone. */
+  .ret-table thead { display: none; }
+  .ret-table, .ret-table tbody, .ret-table tr, .ret-table td { display: block; width: 100%; }
+  .ret-table tr { border-bottom: 1px solid var(--border-strong); padding: 8px 0; }
+  .ret-table td { border: 0; padding: 3px 0; text-align: start; }
+}
+
+/* On the printed Bon de retour: two places to sign. */
+.ret-signatures { display: flex; justify-content: space-between; gap: 40px; margin-top: 28px; }
+.ret-signatures > div { flex: 1; border-top: 1px solid #000; padding-top: 4px; text-align: center; min-height: 40px; }
+
+/* The unpaid invoices stack one per row inside the totals column (whose direct children are otherwise label / value rows). */
+.totals > div.ret-targets { display: block; padding: 0; }
+.ret-targets .pay-input { display: flex; justify-content: space-between; }

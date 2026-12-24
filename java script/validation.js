@@ -204,8 +204,15 @@
   const carriedLines = (inv) => (inv && Array.isArray(inv.carriedForward) ? inv.carriedForward : []);
   const paidTotal = (inv) => round2((inv && Array.isArray(inv.payments) ? inv.payments : []).reduce((sum, p) => sum + toNumber(p && p.amount), 0));
   const carriedTotal = (inv) => round2(carriedLines(inv).reduce((sum, l) => sum + toNumber(l && l.amount), 0));
-  // The money the invoice still holds for the customer: everything paid, less what was handed back.
-  const netPaid = (inv) => round2(paidTotal(inv) - refundedTotal(inv));
+  // Cash the invoice still holds for the customer: everything paid, less what was handed back.
+  const cashHeld = (inv) => round2(paidTotal(inv) - refundedTotal(inv));
+  // Return credit applied to the invoice (see returns.js). It settles the balance like a payment, but no cash moved, so it
+  // is never counted as money received. An entry taken back keeps its record, with a dated reversal.
+  const netAmount = (entry) => round2(toNumber(entry && entry.amount) - (entry && Array.isArray(entry.reversals) ? entry.reversals : []).reduce((sum, r) => sum + toNumber(r && r.amount), 0));
+  const creditsOf = (inv) => (inv && Array.isArray(inv.credits) ? inv.credits : []);
+  const creditedTotal = (inv) => round2(creditsOf(inv).reduce((sum, c) => sum + netAmount(c), 0));
+  // Everything that has settled the invoice: cash held plus return credit.
+  const netPaid = (inv) => round2(cashHeld(inv) + creditedTotal(inv));
   /* ---------- Delivery information (optional) ----------
      An invoice may carry `deliveryInfo: { person, phone, fee }`: who delivers the goods, their phone number and the delivery fee. It is
      only present when at least one of the three was filled in, so every invoice made before it keeps exactly its old shape.
@@ -245,11 +252,11 @@
   // the fee (the delivery was made) and the debt.
   const amountDue = (inv) => round2((isCancelled(inv) ? 0 : toNumber(inv && inv.total)) + deliveryFeeOf(inv) + carriedTotal(inv));
   // The part of the money held for an invoice that can go back to the customer: never the delivery fee, which is not the shop's to give back.
-  const refundableOf = (inv) => Math.max(0, round2(netPaid(inv) - deliveryFeeOf(inv)));
+  const refundableOf = (inv) => Math.max(0, Math.min(cashHeld(inv), round2(netPaid(inv) - deliveryFeeOf(inv))));
   // What the customer is owed back when the money held for the invoice is MORE than it now asks for (an invoice whose total
   // was lowered by an edit, for example a returned box, or a cancelled sale, after it had been paid), less what was already
   // refunded. Derived, never stored, and never a payment: the payment history is never changed to hide it.
-  const refundDue = (inv) => Math.max(0, round2(netPaid(inv) - amountDue(inv)));
+  const refundDue = (inv) => Math.max(0, Math.min(cashHeld(inv), round2(netPaid(inv) - amountDue(inv))));
   // How much of this invoice's balance was carried forward to other invoices.
   function transferredOut(inv, transfers) {
     if (!inv || !Array.isArray(transfers)) return 0;
@@ -981,7 +988,8 @@
     const payments = Array.isArray(inv.payments) ? inv.payments : [];
     const paid = round2(payments.reduce((sum, p) => sum + toNumber(p.amount), 0));
     const refunded = refundedTotal(inv);
-    const net = round2(paid - refunded);
+    const credited = creditedTotal(inv);
+    const net = netPaid(inv);
     const due = amountDue(inv);
     const moved = transferredOut(inv, transfers);
     const remaining = Math.max(0, round2(due - net - moved));
@@ -989,7 +997,7 @@
     if (isCancelled(inv)) cls = "cancelled";
     else if (remaining > 0) cls = net > 0 ? "partial" : "unpaid";
     else cls = moved > 0 && round2(due - net) > 0 ? "transferred" : "paid";
-    return { payments, paid, refunded, remaining, cls, due, transferredOut: moved, carried: carriedTotal(inv), refundDue: refundDue(inv) };
+    return { payments, paid, refunded, credited, remaining, cls, due, transferredOut: moved, carried: carriedTotal(inv), refundDue: refundDue(inv) };
   }
 
   function paymentSummary(inv, transfers) {
@@ -1190,6 +1198,16 @@
       }
       if (refundedTotal(inv) > paidTotal(inv) + MONEY_TOLERANCE) return t("problem.refundTooMuch");
     }
+    // Return credit applied to the invoice (older invoices have none): see returns.js.
+    if (inv.credits !== undefined) {
+      if (!Array.isArray(inv.credits)) return t("problem.badCredit");
+      const seen = new Set();
+      for (const c of inv.credits) {
+        if (!isObj(c) || !isStr(c.id) || !c.id || seen.has(c.id) || !isStr(c.returnId) || !isStr(c.returnNumber) || !isNum(c.amount) || c.amount <= 0 || !isDate(c.timestamp)) return t("problem.badCredit");
+        if (netAmount(c) < -MONEY_TOLERANCE) return t("problem.badCredit");
+        seen.add(c.id);
+      }
+    }
     if (inv.cancellation !== undefined) {
       const c = inv.cancellation;
       if (!isObj(c) || !isDate(c.at) || ["total", "paid", "refund"].some((key) => !isNum(c[key]) || c[key] < 0)) return t("problem.badCancellation");
@@ -1232,7 +1250,7 @@
     const number = inv.invoiceNumber;
     const payments = Array.isArray(inv.payments) ? inv.payments : [];
     const paid = round2(payments.reduce((sum, p) => sum + toNumber(p && p.amount), 0));
-    const held = round2(paid - refundedTotal(inv));   // payments less the money handed back
+    const held = netPaid(inv);   // payments less the money handed back, plus return credit
     if (isNum(inv.total) && held > amountDue(inv) + MONEY_TOLERANCE && !overpaymentExplainedByEdit(inv, held)) {
       warnings.push(t("warn.paidMoreThanTotal", { number }));
     }
@@ -1480,6 +1498,12 @@
     }
     problems.push(...ledgerProblems(invoices, transfers));
 
+    // Returns (Bon de retour). Optional like the ledger: data saved before them has none. A file whose returns and invoice
+    // credits don't agree is refused, never repaired.
+    if (raw.returns !== undefined && !Array.isArray(raw.returns)) return { error: t("data.badList", { list: "returns" }) };
+    const returns = raw.returns || [];
+    problems.push(...globalThis.Returns.problems(invoices, returns));
+
     // The counter never goes backwards: if it is lower than an invoice already issued, it is raised.
     const stored = Math.max(0, Math.floor(toNumber(raw.invoiceCounter)));
     const highest = highestInvoiceNumber(invoices);
@@ -1507,6 +1531,7 @@
         // Payroll: only present when there are any, so data without workers keeps its exact shape.
         ...(workers.length ? { workers } : {}),
         ...(workerTransactions.length ? { workerTransactions } : {}),
+        ...(returns.length ? { returns, returnCounter: Math.max(Math.floor(toNumber(raw.returnCounter)), globalThis.Returns.highestNumber(returns)) } : {}),
         // The purchase reference counter never goes backwards either.
         purchaseCounter: Math.max(Math.max(0, Math.floor(toNumber(raw.purchaseCounter))), P.highestReference(purchases)),
       },
@@ -1523,6 +1548,7 @@
       (data.supplierPayments && data.supplierPayments.length > 0) ||
       (data.supplierDeposits && data.supplierDeposits.length > 0) ||
       (data.workers && data.workers.length > 0) ||
+      (data.returns && data.returns.length > 0) ||
       toNumber(data.counter) > 0 ||
       toNumber(data.purchaseCounter) > 0 ||
       (!!data.settings && !sameValue(normalizeSettings(data.settings), DEFAULT_SETTINGS));
@@ -1564,6 +1590,7 @@
       ...((data.advanceAllocations || []).length ? { advanceAllocations: data.advanceAllocations.length } : {}),
       ...((data.workers || []).length ? { workers: data.workers.length } : {}),
       ...((data.workerTransactions || []).length ? { workerTransactions: data.workerTransactions.length } : {}),
+      ...((data.returns || []).length ? { returns: data.returns.length } : {}),
     };
   }
 
@@ -1599,6 +1626,7 @@
         ...((snapshot.advanceAllocations || []).length ? { advanceAllocations: snapshot.advanceAllocations } : {}),
         ...((snapshot.workers || []).length ? { workers: snapshot.workers } : {}),
         ...((snapshot.workerTransactions || []).length ? { workerTransactions: snapshot.workerTransactions } : {}),
+        ...((snapshot.returns || []).length ? { returns: snapshot.returns, returnCounter: snapshot.returnCounter || 0 } : {}),
         purchaseCounter: snapshot.purchaseCounter || 0,
       },
     };
@@ -1655,6 +1683,7 @@
         purchaseCounter: raw.data.purchaseCounter, debtTransfers: raw.data.debtTransfers,
         supplierDeposits: raw.data.supplierDeposits, advanceAllocations: raw.data.advanceAllocations,
         workers: raw.data.workers, workerTransactions: raw.data.workerTransactions,
+        returns: raw.data.returns, returnCounter: raw.data.returnCounter,
       };
       format = "backup";
       exportedAt = isDate(raw.exportedAt) ? raw.exportedAt : "";
@@ -1674,7 +1703,7 @@
     if (counts) {
       const actual = countsOf(built.data);
       const wrong = counts.products !== actual.products || counts.invoices !== actual.invoices ||
-        ["suppliers", "purchases", "supplierPayments", "attachments", "supplierDeposits", "advanceAllocations", "workers", "workerTransactions"].some((key) => counts[key] !== undefined && counts[key] !== actual[key]);
+        ["suppliers", "purchases", "supplierPayments", "attachments", "supplierDeposits", "advanceAllocations", "workers", "workerTransactions", "returns"].some((key) => counts[key] !== undefined && counts[key] !== actual[key]);
       if (wrong) return { error: t("backup.countsMismatch") };
     }
     const warnings = [...built.warnings];
@@ -1815,7 +1844,7 @@
     cleanProductTypes, productTypesOf, addProductType, removeProductType, countProductsOfType, productTypeAllowed, DERIVED_INVOICE_FIELDS, WALK_IN,
     isObj, isStr, isNum, isDate, round2, toNumber, uid, sameValue,
     formatInvoiceNumber, invoiceSequence, highestInvoiceNumber,
-    carriedLines, paidTotal, carriedTotal, amountDue, refundDue, refundableOf, cleanDeliveryInfo, deliveryInfoOf, deliveryFeeOf, transferredOut, carriedBreakdown,
+    carriedLines, paidTotal, netAmount, creditsOf, creditedTotal, cashHeld, carriedTotal, amountDue, refundDue, refundableOf, cleanDeliveryInfo, deliveryInfoOf, deliveryFeeOf, transferredOut, carriedBreakdown,
     isCancelled, refundsOf, refundedTotal, netPaid, REFUND_REASONS, cancellationHistoryProblem,
     ROLLBACK_REASONS, rollbackLogOf, rollbackEntryProblem,
     isTracked, deliveryDetail, collectionNumber, receiptNumber, collectionReceipts, deliveryProblem, deliveryHistoryProblem, DELIVERY_EPSILON, DELIVERY_NOTE_MAX,

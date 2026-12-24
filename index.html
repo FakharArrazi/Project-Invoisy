@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="css/purchases.css">
   <link rel="stylesheet" href="css/workers.css">
   <link rel="stylesheet" href="css/sell.css">
+  <link rel="stylesheet" href="css/returns.css">
   <link rel="stylesheet" href="css/dashboard.css">
   <link rel="stylesheet" href="css/rtl.css">
   <link rel="stylesheet" href="css/invoice-compact.css">
@@ -97,6 +98,10 @@
     <section class="view" id="view-sell" hidden>
       <header class="sell-header">
         <h1 class="sell-title" data-i18n="nav.sell">Sell</h1>
+        <div class="sell-mode" role="group" aria-label="Transaction type" data-i18n-aria-label="ret.modeAria">
+          <button type="button" id="modeSale" aria-pressed="true" data-i18n="ret.modeSale">Sale</button>
+          <button type="button" id="modeReturn" aria-pressed="false" data-i18n="ret.modeReturn">Return</button>
+        </div>
         <!-- The seller is kept between sales (it is a setting) and printed in the footer of each new invoice. Nothing happens while
              it is typed: the name is kept, and the preview follows, when Save is pressed (or Enter). -->
         <form class="seller-form" id="sellerForm" autocomplete="off">
@@ -239,6 +244,7 @@
             <div id="tCarriedRow" hidden><span data-i18n="sell.carried">Carried-forward debt</span><span id="tCarried"></span></div>
             <div class="grand" id="tDueRow" hidden><span data-i18n="sell.totalDue">Total due</span><span id="tDue"></span></div>
             <div class="pay-input" id="payInputRow"><label for="amountPaid" data-i18n="sell.amountPaid">Amount Paid</label><input type="number" id="amountPaid" min="0" step="any"></div>
+            <div class="pay-input" id="saleCreditRow" hidden><label for="useCredit" id="saleCreditLabel"></label><span class="ret-use"><button type="button" class="btn small" id="useCreditAll" data-i18n="ret.useAll">Use all</button><input type="number" id="useCredit" min="0" step="any" placeholder="0"></span></div>
             <div class="pay-input" id="saleReceiverRow"><label for="saleReceiver" data-i18n="pay.receivedBy">Received By / Collected By</label><input type="text" id="saleReceiver" maxlength="80"></div>
             <div class="due"><span id="tRemainingLabel" data-i18n="sell.remaining">Remaining</span><span id="tRemaining"></span></div>
             <div class="edit-rows" id="tEditRows"></div>
@@ -256,6 +262,87 @@
           <button type="button" class="btn" id="editCancel" data-i18n="common.cancel" hidden>Cancel</button>
           <button type="button" class="btn primary" id="editSave" data-i18n="edit.save" hidden>Save changes</button>
           <button type="button" class="btn primary" id="editSavePrint" data-i18n="edit.saveAndPrint" hidden>Save and print</button>
+        </div>
+      </div>
+
+      <!-- RETURN (Bon de retour): shown instead of the sale panels; the sale being prepared stays as it is -->
+      <div id="returnPane" class="return-pane" hidden>
+        <p class="ret-flag" data-i18n="ret.flag">You are making a return. The original invoices are not changed.</p>
+
+        <div class="panel">
+          <h2 data-i18n="ret.customer">Customer</h2>
+          <div class="grid-2">
+            <div class="field cust-field">
+              <label for="retName" data-i18n="sell.name">Name</label>
+              <input type="text" id="retName" autocomplete="off">
+              <ul class="cust-suggest" id="retSuggest" role="listbox" hidden></ul>
+            </div>
+            <div class="field">
+              <label for="retPhone" data-i18n="sell.phone">Phone</label>
+              <input type="text" id="retPhone" autocomplete="off">
+            </div>
+          </div>
+          <div class="field">
+            <label for="retAddress" data-i18n="sell.address">Address</label>
+            <input type="text" id="retAddress" autocomplete="off">
+          </div>
+          <p class="muted small" id="retCustomerStatus" aria-live="polite"></p>
+        </div>
+
+        <div class="panel">
+          <h2 data-i18n="ret.purchases">Previous purchases</h2>
+          <input type="search" id="retSearch" autocomplete="off" placeholder="Search a product or an invoice number" data-i18n-placeholder="ret.searchPlaceholder" aria-label="Search a product or an invoice number" data-i18n-aria-label="ret.searchPlaceholder">
+          <div class="ret-history" id="retHistory"></div>
+          <details class="ret-manual">
+            <summary data-i18n="ret.manualSummary">Not in the purchase history? Add it with a price you set</summary>
+            <div class="ret-manual-grid">
+              <label class="ret-wide"><span data-i18n="ret.manualName">Product (from Stock, or describe it)</span><input type="text" id="retManualName" list="retProducts" autocomplete="off"></label>
+              <datalist id="retProducts"></datalist>
+              <label><span data-i18n="sell.quantity">Quantity</span><input type="number" id="retManualQty" min="0" step="any" placeholder="1"></label>
+              <label><span data-i18n="sell.unit">Unit</span><input type="text" id="retManualUnit" list="retUnits" autocomplete="off"></label>
+              <datalist id="retUnits"><option value="piece"></option><option value="box"></option><option value="m2"></option><option value="kg"></option><option value="m"></option></datalist>
+              <label><span data-i18n="col.unitPrice">Unit price</span><input type="number" id="retManualPrice" min="0" step="any"></label>
+              <button type="button" class="btn" id="retManualAdd" data-i18n="ret.add">Add</button>
+            </div>
+          </details>
+        </div>
+
+        <div class="panel">
+          <h2 data-i18n="ret.items">Returned products</h2>
+          <div class="table-wrap">
+            <table class="table ret-table">
+              <thead><tr><th data-i18n="col.product">Product</th><th data-i18n="ret.returnedQty">Returned quantity</th><th data-i18n="ret.condition">Condition</th><th class="num" data-i18n="ret.value">Value</th><th><span class="sr-only" data-i18n="common.remove">Remove</span></th></tr></thead>
+              <tbody id="retBody"></tbody>
+            </table>
+          </div>
+
+          <div class="totals ret-settle">
+            <div class="grand"><span data-i18n="ret.totalValue">Value returned</span><span id="retTotal"></span></div>
+            <div class="pay-input"><label for="retCash" data-i18n="ret.cashNow">Cash handed to the customer</label><input type="number" id="retCash" min="0" step="any" placeholder="0"></div>
+            <div class="ret-cash-row"><span class="muted small" id="retCashHint"></span><button type="button" class="btn small" id="retAllCash" data-i18n="ret.allCash">Refund in cash</button></div>
+            <div id="retTargets" class="ret-targets"></div>
+            <div class="due"><span data-i18n="ret.keptAsCredit">Kept as customer credit</span><span id="retCredit"></span></div>
+          </div>
+
+          <label class="ret-note"><span id="retNoteLabel">Note</span><textarea id="retNote" rows="2" maxlength="500"></textarea></label>
+          <p class="warn-box" id="retWarn" hidden></p>
+          <p class="error" id="retError" role="alert"></p>
+          <div class="actions">
+            <button type="button" class="btn" id="retClear" data-i18n="sell.clear">Clear</button>
+            <button type="button" class="btn" id="retSave" data-i18n="ret.save">Save return</button>
+            <button type="button" class="btn primary" id="retSavePrint" data-i18n="ret.savePrint">Save and print</button>
+          </div>
+        </div>
+
+        <div class="panel" id="retAccountPanel" hidden>
+          <h2 data-i18n="ret.account">Customer account</h2>
+          <div id="retAccount"></div>
+        </div>
+
+        <div class="panel">
+          <h2 data-i18n="ret.history">Returns</h2>
+          <input type="search" id="retListSearch" autocomplete="off" placeholder="Search by number, customer or invoice" data-i18n-placeholder="ret.listSearch" aria-label="Search by number, customer or invoice" data-i18n-aria-label="ret.listSearch">
+          <div class="ret-list" id="retList"></div>
         </div>
       </div>
     </section>
@@ -285,6 +372,7 @@
             <button type="button" class="btn" id="productCancel" data-i18n="common.cancel">Cancel</button>
           </div>
         </form>
+        <div class="ret-stock" id="productReturnHistory" hidden></div>
       </div>
 
       <div class="panel stock-list">
@@ -621,6 +709,7 @@
         <div><span data-i18n="pay.paid">Paid</span><span id="payPaid"></span></div>
         <div id="payCarriedRow" hidden><span data-i18n="pay.carried">Includes carried-forward debt</span><span id="payCarried"></span></div>
         <div id="payTransferredRow" hidden><span data-i18n="pay.transferred">Carried to other invoices</span><span id="payTransferred"></span></div>
+        <div id="payCreditedRow" hidden><span data-i18n="ret.creditApplied">Return credit applied</span><span id="payCredited"></span></div>
         <div class="grand"><span data-i18n="pay.remaining">Remaining</span><span id="payRemaining"></span></div>
         <div id="payRefundedRow" hidden><span data-i18n="inv.refunded">Refunded</span><span id="payRefunded"></span></div>
         <div id="payRefundRow" class="refund-due" hidden><span data-i18n="pay.refund">Refund / credit due to customer</span><span id="payRefund"></span></div>
@@ -635,6 +724,7 @@
         </div>
       </form>
       <p class="error" id="refundError" role="alert"></p>
+      <div class="actions left" id="payCreditRow" hidden><button type="button" class="btn" id="payCreditBtn"></button></div>
       <form id="payForm" novalidate>
         <label for="payAmount" data-i18n="pay.new">New payment</label>
         <div class="pay-row">
@@ -805,6 +895,7 @@
 <script src="java script/validation.js"></script>
 <script src="java script/product-form.js"></script>
 <script src="java script/debt.js"></script>
+<script src="java script/returns.js"></script>
 <script src="java script/analytics.js"></script>
 <script src="java script/database.js"></script>
 <script src="java script/autobackup.js"></script>
@@ -815,6 +906,7 @@
 <script src="java script/invoice-print.js"></script>
 <script src="java script/preview-zoom.js"></script>
 <script src="java script/inputs.js"></script>
+<script src="java script/returns-ui.js"></script>
 <script src="java script/script.js"></script>
 </body>
 </html>

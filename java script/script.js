@@ -218,7 +218,7 @@ function invoiceHeadHtml(biz, logoSrc, docType = "delivery") {
         <div class="inv-head-name"><div class="inv-biz-name">${esc(biz.name)}</div>${businessPhonesHtml(biz)}${biz.email ? `<div>${esc(biz.email)}</div>` : ""}${staffHtml}${addressHtml}</div>
         <div class="inv-head-side">
           <div class="inv-logo-box">${logo}</div>
-          <div class="inv-title" data-fit="${esc(t("inv.title"))}"><span class="${docType === "invoice" ? "inv-title-invoice" : "inv-title-delivery"}">${esc(t(docType === "invoice" ? "inv.title" : "inv.deliveryTitle"))}</span></div>
+          <div class="inv-title" data-fit="${esc(t("inv.title"))}"><span class="${docType === "invoice" ? "inv-title-invoice" : "inv-title-delivery"}">${esc(t(docType === "invoice" ? "inv.title" : docType === "return" ? "ret.title" : "inv.deliveryTitle"))}</span></div>
         </div>
       </div>
     </header>`;
@@ -358,6 +358,7 @@ function newSale() {
     reported: null,                         // who the invoices on `debts` were reported for: { key of their client, name, phone } (see reportedCustomer)
     renameReported: false,                  // chosen "update all": the changed client details are written on the invoices linked to the reported ones too, in the same transaction (see applySale)
     keepHere: false,                        // chosen "keep changes only on the current invoice": the linked invoices are left exactly as they are
+    useCredit: "",                          // return credit of this customer to use on the sale, as typed (see saleCredit); never applied by itself
     syncClear: {},                          // editing a saved invoice: { phone: true, address: true } = a detail the person emptied AND wants emptied on the linked invoices too
   };
 }
@@ -375,6 +376,8 @@ const state = {
   advanceAllocations: [], // the part of a deposit applied to a purchase; the deposit itself is never changed
   workers: [],            // the people the shop pays (workers.js); payroll is never mixed with sales, purchases or suppliers
   workerTransactions: [], // their salary advances, salary payments, adjustments and debt recoveries; balances are worked out from these
+  returns: [],            // customer returns (returns.js): what came back and what was done with its value; credit is worked out from these
+  returnCounter: 0,       // numbers the returns (RET-000001), never goes backwards
   purchaseCounter: 0,     // numbers the internal purchase references (PUR-000001), never goes backwards
   lastSaved: "",          // when the data in the database was last changed
   revision: 0,            // the database revision this page has loaded; every save has to start from it
@@ -410,6 +413,8 @@ function applyData(d) {
   state.workers = d.workers || [];
   state.workerTransactions = d.workerTransactions || [];
   state.purchaseCounter = d.purchaseCounter || 0;
+  state.returns = d.returns || [];
+  state.returnCounter = d.returnCounter || 0;
   state.lastSaved = d.lastSaved || "";
   if (d.revision !== undefined) state.revision = d.revision;
   I18n.setLanguage(state.settings.language);
@@ -421,7 +426,7 @@ function draftFromState() {
     products: state.products, invoices: state.invoices, debtTransfers: state.debtTransfers, settings: state.settings, counter: state.counter,
     suppliers: state.suppliers, purchases: state.purchases, supplierPayments: state.supplierPayments, purchaseCounter: state.purchaseCounter,
     supplierDeposits: state.supplierDeposits, advanceAllocations: state.advanceAllocations,
-    workers: state.workers, workerTransactions: state.workerTransactions,
+    workers: state.workers, workerTransactions: state.workerTransactions, returns: state.returns, returnCounter: state.returnCounter,
   });
   // Scanned supplier invoices are not kept in memory. A change that adds or removes one lists it here, and
   // it is saved in the same transaction as the purchase it belongs to.
@@ -514,7 +519,7 @@ async function persistData(draft) {
       products: state.products, invoices: state.invoices, debtTransfers: state.debtTransfers, settings: state.settings, counter: state.counter,
       suppliers: state.suppliers, purchases: state.purchases, supplierPayments: state.supplierPayments, purchaseCounter: state.purchaseCounter,
       supplierDeposits: state.supplierDeposits, advanceAllocations: state.advanceAllocations,
-      workers: state.workers, workerTransactions: state.workerTransactions,
+      workers: state.workers, workerTransactions: state.workerTransactions, returns: state.returns, returnCounter: state.returnCounter,
     },
     draft
   );
@@ -1375,6 +1380,7 @@ function resetProductForm() {
 
 // The Stock page's button, the form's title and its Save button depend on whether the form is open and whether a product is being edited.
 function renderProductFormMode() {
+  ReturnsUI.renderStockHistory();   // the returns that moved the stock of the product in the form
   const editing = Boolean(state.editingId);
   const open = Boolean(state.productFormOpen);
   $("stockFormPanel").hidden = !open;
@@ -1953,6 +1959,22 @@ function draftCarriedLines(sale, data = state) {
   return lines.sort((a, b) => invoiceSequence(a.sourceInvoiceNumber) - invoiceSequence(b.sourceInvoiceNumber));
 }
 
+// Return credit of the customer on the sale: what they hold, what was typed to be used, and what is wrong with that.
+// Only a sure customer (picked from the list, or the same name and phone) has credit; nothing is used unless typed.
+function saleCredit(sale, data = state) {
+  const holds = (data.returns || []).some((r) => Returns.available(r) > 0);
+  const group = holds ? Returns.confirmedGroup(data, sale.customer, sale.identity) : null;
+  const available = group ? group.credit : 0;
+  const raw = String(sale.useCredit == null ? "" : sale.useCredit).trim();
+  const typed = raw === "" ? 0 : Number(raw);
+  const due = round2(calculateTotals(sale).total + saleDeliveryFee(sale) + saleCarried(sale));
+  let error = "";
+  if (!Number.isFinite(typed) || typed < 0) error = t("ret.err.amount");
+  else if (round2(typed) > available + 0.001) error = t("ret.err.noCredit");
+  else if (round2(typed) > due) error = t("ret.err.creditOverSale");
+  return { group, available, use: error ? 0 : round2(typed), error };
+}
+
 // Amount received with the sale. An empty field means nothing was paid (never "paid in full").
 function salePaid(sale, total) {
   if (String(sale.paidValue).trim() === "") return 0;
@@ -1963,9 +1985,9 @@ function salePaid(sale, total) {
 // Total paid, remaining balance and status are always calculated from the payments list
 // (the sums are in validation.js; the status is worded here in the current language).
 function paymentInfo(inv) {
-  const { payments, paid, refunded, remaining, cls, due, transferredOut, carried, refundDue } = Validation.paymentDetail(inv, state.debtTransfers);
+  const { payments, paid, refunded, credited, remaining, cls, due, transferredOut, carried, refundDue } = Validation.paymentDetail(inv, state.debtTransfers);
   const status = t({ paid: "inv.status.paid", partial: "inv.status.partial", unpaid: "inv.status.unpaid", transferred: "inv.status.transferred", cancelled: "inv.status.cancelled" }[cls]);
-  return { payments, paid, refunded, remaining, status, cls, due, transferredOut, carried, refundDue };
+  return { payments, paid, refunded, credited, remaining, status, cls, due, transferredOut, carried, refundDue };
 }
 // "INV-000030" or "INV-000030, INV-000031": where an invoice's balance was carried forward to.
 function carriedToNumbers(inv, transfers = state.debtTransfers) {
@@ -2142,7 +2164,7 @@ function paidError() {
   if (raw === "") return "";
   const v = Number(raw);
   if (!Number.isFinite(v) || v < 0) return t("sale.paidNegative");
-  if (round2(v) > saleDue(state.sale)) return t("sale.paidTooMuch");
+  if (round2(v) > round2(saleDue(state.sale) - saleCredit(state.sale).use)) return t("sale.paidTooMuch");
   return "";
 }
 
@@ -2179,7 +2201,7 @@ function validateSale() {
     const p = findProduct(productId);
     if (p && !Calc.hasEnoughStock(stockAvail(p), total)) errors.push(t("sale.nameMessage", { name: p.name, message: stockMessage(p) }));
   }
-  const adj = adjustmentError() || paidError();
+  const adj = adjustmentError() || saleCredit(state.sale).error || paidError();
   if (adj) errors.push(adj);
   if (!Number.isFinite(calculateTotals(state.sale).total)) errors.push(t("sale.totalInvalid"));
   errors.push(...Debt.draftProblems(state.sale.debts, debtContext()));
@@ -2276,6 +2298,7 @@ function clearSale() {
   $("deliveryFee").value = "";
   $("amountPaid").value = "";
   $("saleReceiver").value = "";
+  $("useCredit").value = "";
   $("discountType").value = "amount";
   showError("saleError", "");
   showError("addError", "");
@@ -2364,7 +2387,8 @@ function buildInvoiceData(sale, invoiceNumber, dateIso, data = state) {
   const totals = calculateTotals(sale);
   const carried = draftCarriedLines(sale, data);
   const deliveryInfo = saleDelivery(sale);
-  const paid = salePaid(sale, round2(totals.total + (deliveryInfo ? deliveryInfo.fee : 0) + round2(carried.reduce((sum, l) => sum + l.amount, 0))));
+  const credit = saleCredit(sale, data).use;
+  const paid = salePaid(sale, round2(totals.total + (deliveryInfo ? deliveryInfo.fee : 0) + round2(carried.reduce((sum, l) => sum + l.amount, 0)) - credit));
   // When some line leaves something to collect later, the invoice keeps a delivery log (see Validation.deliveryDetail).
   const tracked = sale.items.some(leavesRemainder);
   const handedOver = [];
@@ -2405,6 +2429,8 @@ function buildInvoiceData(sale, invoiceNumber, dateIso, data = state) {
     total: totals.total,
     payments: paid > 0 ? [{ amount: paid, timestamp: dateIso, ...(String(sale.receivedBy || "").trim() ? { receivedBy: String(sale.receivedBy).trim() } : {}) }] : [],
     discountPercent: sale.discountType === "percent" ? toNumber(sale.discountValue) : null,
+    // For the preview of a sale using return credit; applySale replaces it with the real entries (one per return used).
+    ...(credit > 0 ? { credits: [{ id: "draft", returnId: "draft", returnNumber: "", amount: credit, timestamp: dateIso }] } : {}),
     currency: s.currency,
     business: Validation.businessSnapshot(s),
   };
@@ -2438,7 +2464,10 @@ function applySale(d, sale) {
     if (!Calc.hasEnoughStock(p.stock, total)) return { error: t("sale.nameMessage", { name: p.name, message: stockMessage(p) }) };
   }
   const createdAt = new Date().toISOString();
+  const credit = saleCredit(sale, d);
+  if (credit.error) return { error: credit.error };
   const invoice = { id: uid(), ...buildInvoiceData(sale, formatInvoiceNumber(d.counter + 1), createdAt, d) };
+  delete invoice.credits;
   // The seller of this sale is also the seller of the next one until it is changed: it is saved with the invoice, in the same
   // transaction, so the name on the page and the name that is kept can never differ after a sale.
   if (typeof sale.sellerName === "string" && sellerNameOf(sale) !== sellerNameOf(d.settings)) d.settings.sellerName = sellerNameOf(sale);
@@ -2478,6 +2507,10 @@ function applySale(d, sale) {
   }
   d.invoices.push(invoice);
   d.counter = Math.max(d.counter, invoiceSequence(invoice.invoiceNumber));
+  if (credit.use > 0) {
+    const used = Returns.applyCredit(d, invoice.id, credit.use, credit.group.returns.map((r) => r.id), createdAt);
+    if (used.error) return { error: used.error };
+  }
   return { invoice };
 }
 
@@ -2623,6 +2656,7 @@ function rollbackSentences(plan, currency) {
     plan.stock.length ? t("rollback.stockBack", { list: rollbackStockList(plan) }) : t("rollback.noStock"),
     plan.notRestored.length ? t("rollback.notRestored", { names: plan.notRestored.join(", ") }) : "",
     plan.refund > 0 ? t("rollback.refund", { amount: money(plan.refund, currency) }) : t("rollback.noRefund"),
+    plan.creditBack > 0 ? t("ret.creditRestored", { amount: money(plan.creditBack, currency) }) : "",
     plan.deliveryFee > 0 ? t("rollback.feeNote", { fee: money(plan.deliveryFee, currency) }) : "",
   ].filter(Boolean);
 }
@@ -2686,6 +2720,19 @@ async function addPayment(id, rawAmount, rawReceiver) {
     target.payments.push({ amount: round2(amount), timestamp: new Date().toISOString(), ...(receivedBy ? { receivedBy } : {}) });
   });
   // A payment may lower what can still be carried onto the sale on screen.
+  if (!saved.error) onDebtDataChanged();
+  return saved;
+}
+
+// Settles a saved invoice with the customer's return credit (as much as fits), oldest return first. No cash is recorded.
+async function payWithCredit(id) {
+  const saved = await commit((d) => {
+    const group = Returns.directory(d.invoices, d.returns, d.debtTransfers).find((g) => g.invoices.some((i) => i.id === id));
+    if (!group) return { error: t("ret.err.noCredit") };
+    const inv = d.invoices.find((i) => i.id === id);
+    const amount = Math.min(group.credit, Validation.paymentDetail(inv, d.debtTransfers).remaining);
+    return Returns.applyCredit(d, id, amount, group.returns.map((r) => r.id));
+  });
   if (!saved.error) onDebtDataChanged();
   return saved;
 }
@@ -2774,12 +2821,7 @@ async function recordCollection(id, entries, note) {
 // What a saved line took out of stock, in the product's stock unit. Lines saved by older versions may not say: they are
 // worked out from the line's OWN saved size and unit, or (no unit known) one-for-one, as such stock always was.
 function lineStockTaken(item) {
-  if (typeof item.stockDeducted === "number" && Number.isFinite(item.stockDeducted) && item.stockDeducted >= 0) return item.stockDeducted;
-  if (Calc.isUnit(item.stockUnit)) {
-    const c = Calc.stockDeduction(item, item.qty, item.sellingUnit);
-    if (!c.error) return c.value;
-  }
-  return toNumber(item.qty);
+  return Returns.stockTaken(item);
 }
 
 // The discount of a saved invoice as the Sell page box shows it (text).
@@ -2855,6 +2897,7 @@ function loadSaleIntoForm(sale) {
   $("deliveryFee").value = delivery.fee;
   $("amountPaid").value = sale.paidValue;
   $("saleReceiver").value = sale.receivedBy || "";
+  $("useCredit").value = sale.useCredit || "";
   $("sellerName").value = sale.sellerName || "";
   sellerDirty = false;
   showSellerLock();
@@ -3006,6 +3049,10 @@ function planInvoiceRollback(d, invoiceId, options = {}) {
   if (Validation.transferredOut(inv, transfers) > 0) {
     return { error: t(options.reason === "edit" ? "edit.cancelCarried" : "invoice.cannotDeleteCarried", { number, numbers: carriedToNumbers(inv, transfers) }) };
   }
+  // Goods of this invoice that came back with a Bon de retour are already accounted for there: cancel that return first,
+  // otherwise the same goods would go back to stock and the same money to the customer twice.
+  const linked = Returns.postedFor(d.returns, invoiceId);
+  if (linked.length) return { error: t("ret.err.invoiceHasReturns", { number, returns: linked.map((r) => r.returnNumber).join(", ") }) };
   // The delivery fee is never handed back: it belongs to the delivery person, not to the shop (see Validation.refundableOf).
   const deliveryFee = Validation.deliveryFeeOf(inv);
   const refund = Validation.refundableOf(inv);
@@ -3042,7 +3089,18 @@ function planInvoiceRollback(d, invoiceId, options = {}) {
     ...(notRestored.length ? { notRestored } : {}),
     ...(Validation.isCancelled(inv) ? { wasCancelled: true } : {}),
   };
-  return { stockChanges, stock, notRestored, refund, deliveryFee, entry };
+  // Return credit that had paid this invoice goes back to the customer's credit (never out as cash).
+  let returns = null;
+  const creditBack = Math.min(Validation.creditedTotal(inv), Math.max(0, round2(Validation.netPaid(inv) - deliveryFee - refund)));
+  if ((inv.credits || []).length) {
+    returns = structuredClone(d.returns || []);
+    if (creditBack > 0) {
+      Returns.releaseCredit({ returns }, structuredClone(inv), creditBack, "invoice-deleted", entry.at);
+      entry.creditRestored = creditBack;
+    }
+    for (const ret of returns) for (const settlement of ret.settlements) if (settlement.invoiceId === invoiceId) settlement.invoiceDeleted = true;
+  }
+  return { stockChanges, stock, notRestored, refund, deliveryFee, entry, returns, creditBack };
 }
 
 // Writes a plan on the data draft `d`: the invoice and the debt records that carried debt into it are removed, the stock goes back and
@@ -3053,6 +3111,7 @@ function writeRollback(d, plan) {
   d.debtTransfers = (d.debtTransfers || []).filter((tr) => tr.targetInvoiceId !== id);
   for (const [productId, stock] of plan.stockChanges) findProduct(productId, d).stock = stock;
   d.settings.rollbackLog = [...Validation.rollbackLogOf(d.settings), plan.entry];
+  if (plan.returns) d.returns = plan.returns;
   return { deleted: true, refund: plan.refund, stock: plan.stock, notRestored: plan.notRestored, entry: plan.entry };
 }
 
@@ -3280,6 +3339,15 @@ function planInvoiceEdit(d, invoiceId, edit) {
   //       above the new amount due is a refund or credit owed to the customer: it is worked out and shown, but never turned
   //       into a payment record. It is recorded as a refund only when it is handed back (recordRefund). -----
   const paid = Validation.paidTotal(inv);
+  // Return credit above what the invoice now asks for goes back to the customer's credit first; only cash can be refunded.
+  const excess = Math.min(Validation.creditedTotal(updated), round2(Validation.netPaid(updated) - Validation.amountDue(updated)));
+  let returns = d.returns || [];
+  if (excess > 0) {
+    returns = structuredClone(returns);
+    updated.credits = structuredClone(updated.credits);
+    result.creditReleased = Returns.releaseCredit({ returns }, updated, excess, "invoice-edit", now);
+    result.returns = returns;
+  }
   result.refundDue = Validation.refundDue(updated);
   // ----- the history: this edit's entry, added to the earlier ones -----
   updated.edits = [...(Array.isArray(inv.edits) ? inv.edits : []), {
@@ -3308,6 +3376,10 @@ function planInvoiceEdit(d, invoiceId, edit) {
     }
     return { ...result, error: ledger[0] };
   }
+  if (returns.length) {
+    const broken = Returns.problems(d.invoices.map((i) => after.get(i.id) || i), returns);
+    if (broken.length) return { ...result, error: broken[0] };
+  }
   return result;
 }
 
@@ -3323,6 +3395,7 @@ function applyInvoiceEdit(d, invoiceId, edit) {
   // The linked invoices that got the new customer name too (only the name differs from what they were).
   for (const copy of plan.renamed || []) d.invoices[d.invoices.findIndex((i) => i.id === copy.id)] = copy;
   for (const [productId, stock] of plan.stockChanges) findProduct(productId, d).stock = stock;
+  if (plan.returns) d.returns = plan.returns;
   return { invoice: plan.invoice };
 }
 
@@ -3475,6 +3548,7 @@ function renderEditTotals() {
   $("tEditRows").innerHTML =
     (plan.deleted ? row(t("edit.cancelNotice"), "", "edit-warn") : "") +
     row(t("edit.paid"), money(pay.paid, cur)) +
+    (pay.credited > 0 ? row(t("ret.creditApplied"), money(pay.credited, cur)) : "") +
     (pay.refunded > 0 && !plan.deleted ? row(t("inv.refunded"), money(pay.refunded, cur)) : "") +
     (plan.deleted ? row(t("edit.refundNow"), money(plan.refund, cur), "due edit-warn") : pay.refundDue > 0 ? row(t("edit.refundDue"), money(pay.refundDue, cur), "due edit-warn") : "") +
     (plan.deleted ? "" : row(t("edit.statusAfter"), pay.status)) +
@@ -3637,12 +3711,14 @@ function onPrintShortcut(e) {
   if (state.view !== "sell" || state.invoiceEdit) return;
   e.preventDefault();
   if (printAsk || document.querySelector("dialog[open]")) return;
+  if (ReturnsUI.active()) { ReturnsUI.print(); return; }
   choosePrintDocument((docType) => printInvoice(undefined, docType));
 }
 
 // Prints at once, as the given document. The screens call choosePrintDocument, which ends here.
 function printInvoice(invoice, docType = "delivery") {
   if (invoice) {
+    ReturnsUI.leave();   // an invoice asked for by name is printed, not the return being made on the Sell page
     state.previewInvoice = invoice;
     renderInvoice();
   }
@@ -4079,6 +4155,7 @@ function renderTotals() {
   renderEditChrome();
   $("tEditRows").innerHTML = "";
   $("tRemainingLabel").textContent = t("sell.remaining");
+  if (state.invoiceEdit) $("saleCreditRow").hidden = true;
   if (state.invoiceEdit) { renderEditTotals(); return; }
   $("editSave").classList.toggle("danger", false);
   const totals = calculateTotals(state.sale);
@@ -4098,7 +4175,10 @@ function renderTotals() {
   $("tCarried").textContent = money(carried);
   $("tDueRow").hidden = carried <= 0;
   $("tDue").textContent = money(due);
-  $("tRemaining").textContent = money(Math.max(0, round2(due - salePaid(state.sale, due))));
+  const credit = saleCredit(state.sale);
+  $("saleCreditRow").hidden = !(credit.available > 0);
+  $("saleCreditLabel").textContent = t("ret.useCredit", { amount: money(credit.available) });
+  $("tRemaining").textContent = money(Math.max(0, round2(due - credit.use - salePaid(state.sale, round2(due - credit.use)))));
   $("amountPaid").placeholder = "0";
 }
 
@@ -4208,7 +4288,7 @@ function invoiceParts(inv, docType) {
     ? `<tr class="due refund"><td>${esc(t("inv.refundDue"))}</td><td>${esc(cash(pay.refundDue))}</td></tr>`
     : "";
   const paidRows = hasItems
-    ? `<tr><td>${esc(t("inv.totalPaid"))}</td><td>${esc(cash(pay.paid))}</td></tr>${pay.refunded > 0 ? `<tr class="refunded"><td>${esc(t("inv.refunded"))}</td><td>${esc(cash(pay.refunded))}</td></tr>` : ""}${movedRow}<tr class="due"><td>${esc(t("inv.remaining"))}</td><td>${esc(cash(pay.remaining))}</td></tr>${refundRow}`
+    ? `<tr><td>${esc(t("inv.totalPaid"))}</td><td>${esc(cash(pay.paid))}</td></tr>${pay.credited > 0 ? `<tr class="credited"><td>${esc(t("ret.creditApplied"))}</td><td>${esc(cash(pay.credited))}</td></tr>` : ""}${pay.refunded > 0 ? `<tr class="refunded"><td>${esc(t("inv.refunded"))}</td><td>${esc(cash(pay.refunded))}</td></tr>` : ""}${movedRow}<tr class="due"><td>${esc(t("inv.remaining"))}</td><td>${esc(cash(pay.remaining))}</td></tr>${refundRow}`
     : "";
   // The payment status belongs to the totals: together they are the financial summary, one block that is never split
   // between two printed pages (the status must never be left alone at the top of the next one).
@@ -4243,6 +4323,14 @@ function invoiceParts(inv, docType) {
           : [`<div class="inv-pay"><span class="when">${esc(t("inv.noPayments"))}</span></div>`],
       }
     : null;
+  // Return credit used on this invoice, each with the Bon de retour it came from: it settles the balance, no cash moved.
+  if (payments && Validation.creditsOf(inv).length) {
+    const lines = Validation.creditsOf(inv).flatMap((c) => {
+      const line = (at, key, amount) => `<div class="inv-pay"><span class="when">${esc(formatDateTime(at))}</span><span>${esc(t(key, { amount: cash(amount), number: c.returnNumber }))}</span></div>`;
+      return [line(c.timestamp, c.returnNumber ? "ret.creditLine" : "ret.creditLineDraft", c.amount)].concat((c.reversals || []).map((r) => line(r.at, "ret.creditBackLine", r.amount)));
+    });
+    payments.entries = (pay.payments.length ? payments.entries : []).concat(lines);
+  }
   // A name being typed for a payment that is not recorded yet: on screen only, never printed.
   if (payments && state.newReceiver && state.previewInvoice?.id === inv.id) {
     const typed = toNumber($("payAmount").value);
@@ -4254,6 +4342,15 @@ function invoiceParts(inv, docType) {
     ? {
         cls: "inv-payments inv-refunds", lead: "", title: t("inv.refundHistory"),
         entries: refundList.map((r) => `<div class="inv-pay"><span class="when">${esc(formatDateTime(r.timestamp))}</span><span>${esc(t("inv.refundLine", { amount: cash(r.amount) }))} (${esc(t("inv.refundReason." + r.reason))})</span></div>`),
+      }
+    : null;
+  // Goods of this invoice that came back with a Bon de retour, as recorded events. The invoice's own figures do not change.
+  const returned = Returns.postedFor(state.returns, inv.id);
+  const returnsSection = returned.length
+    ? {
+        cls: "inv-payments inv-returns", lead: "", title: t("ret.history"),
+        entries: returned.flatMap((r) => r.items.filter((i) => i.invoiceId === inv.id).map((i) =>
+          `<div class="inv-pay"><span class="when">${esc(formatDateTime(r.date))}</span><span>${esc(r.returnNumber)} — ${esc([i.name, i.tileSize].filter(Boolean).join(" "))} × ${num(i.qty)} ${esc(Calc.isUnit(i.unit) ? unitLabel(i.unit, i.qty) : i.unit)} (${esc(cash(i.value))})</span></div>`)),
       }
     : null;
   // A cancelled sale says so at the top: when it was cancelled and what was refunded; the products below are what was sold.
@@ -4271,6 +4368,7 @@ function invoiceParts(inv, docType) {
     summary,
     payments,
     refunds,
+    returns: returnsSection,
     thanks: `<p class="inv-thanks">${esc(t("inv.thanks"))}</p>`,
   };
 }
@@ -4301,6 +4399,7 @@ function invoiceHtml(inv) {
     ${p.summary}
     ${p.payments ? invoiceSectionHtml(p.payments, p.payments.entries, false) : ""}
     ${p.refunds ? invoiceSectionHtml(p.refunds, p.refunds.entries, false) : ""}
+    ${p.returns ? invoiceSectionHtml(p.returns, p.returns.entries, false) : ""}
     ${p.thanks}`;
 }
 
@@ -4328,7 +4427,7 @@ function printItems(inv, docType) {
   if (p.carried) items.push({ kind: "block", html: p.carried });
   if (p.deliveryInfo) items.push({ kind: "block", html: p.deliveryInfo });
   items.push({ kind: "block", html: p.summary });
-  for (const section of [p.payments, p.refunds]) {
+  for (const section of [p.payments, p.refunds, p.returns]) {
     if (section) items.push({ kind: "flow", lead: section.lead, entries: section.entries, build: (entries, continued) => invoiceSectionHtml(section, entries, continued) });
   }
   // The thank-you is NOT an item: it is printed in the footer of the last page (invoiceFooterHtml), in space every page keeps free,
@@ -4363,6 +4462,13 @@ function invoiceFooterHtml(inv, page, total) {
 function buildPrintPages() {
   if (document.body.dataset.printing || typeof InvoicePrint === "undefined") return;   // a purchase or collection document is printed instead
   try {
+    if (ReturnsUI.active()) {
+      const pieces = ReturnsUI.printPieces();
+      if (!pieces) { clearPrintPages(); return; }
+      InvoicePrint.paginate($("invoicePages"), pieces.items, pieces.options);
+      document.documentElement.dataset.invoicePages = "1";
+      return;
+    }
     const inv = previewedInvoice();
     if (!inv) { clearPrintPages(); return; }
     const host = $("invoicePages");
@@ -4398,14 +4504,14 @@ function buildPrintPages() {
 const PREVIEW_MAX_SCALE = 0.85;   // on a wide panel (small screens put the preview under the form) the sheet stays a "small sheet of paper"
 
 // Draws the invoice as pages in the preview. false when it could not (the caller then shows the plain invoice).
-function renderPreviewSheets(inv) {
+function renderPreviewSheets(inv, pieces) {
   if (typeof InvoicePrint === "undefined" || !inv) return false;
   try {
     const view = $("invoice");
     // The preview is not on screen outside the Sell page; it is drawn again when the person comes back to it.
     if (state.view !== "sell" && view.querySelector(".inv-page")) return true;
     const host = $("invoicePages");
-    InvoicePrint.paginate(host, printItems(inv), {
+    InvoicePrint.paginate(host, pieces ? pieces.items : printItems(inv), pieces ? pieces.options : {
       continuation: continuationHeadHtml(inv),
       footer: (page, total) => invoiceFooterHtml(inv, page, total),
     });
@@ -4495,6 +4601,12 @@ function renderPayBox() {
   const cur = inv.currency || state.settings.currency;
   const info = paymentInfo(inv);
   const full = info.remaining <= 0;
+  const holder = state.returns.some((r) => Returns.available(r) > 0) ? Returns.directory(state.invoices, state.returns, state.debtTransfers).find((g) => g.invoices.some((i) => i.id === inv.id)) : null;
+  const usable = holder ? Math.min(holder.credit, info.remaining) : 0;
+  $("payCreditRow").hidden = !(usable > 0);
+  $("payCreditBtn").textContent = usable > 0 ? t("ret.payWithCredit", { amount: money(usable, cur) }) : "";
+  $("payCredited").textContent = info.credited > 0 ? money(info.credited, cur) : "";
+  $("payCreditedRow").hidden = !(info.credited > 0);
   $("payNumber").textContent = inv.invoiceNumber;
   $("payTotal").textContent = money(info.due, cur);
   $("payPaid").textContent = money(info.paid, cur);
@@ -4566,6 +4678,7 @@ function renderDeliveryBox() {
 function renderInvoice() {
   renderReceiverEdits();
   cancelScheduledPreview();
+  if (ReturnsUI.active()) { ReturnsUI.preview(); return; }
   // While an invoice is being corrected the preview shows the corrected invoice (not saved yet) and nothing can be printed from it.
   const editing = Boolean(state.invoiceEdit);
   const saved = state.previewInvoice;
@@ -5446,6 +5559,7 @@ function renderEverything() {
   WorkersUI.render();
   Dashboard.render();
   renderDebtUi();
+  ReturnsUI.render();
 }
 
 /* ==========================================================================
@@ -5977,6 +6091,7 @@ function showView(name, options) {
   rememberView(name);
 
   let notes = [];
+  if (keepPreview) ReturnsUI.leave();   // a saved invoice is being opened: it is shown by the Sale side of this page
   if (name === "sell") {
     notes = syncSaleWithProducts();
     if (!keepPreview && previous !== "sell") state.previewInvoice = null;
@@ -6313,6 +6428,24 @@ function bindEvents() {
     });
   }
 
+  $("useCredit").addEventListener("input", () => { state.sale.useCredit = $("useCredit").value; refreshLive(); });
+  $("useCreditAll").addEventListener("click", () => {
+    const credit = saleCredit({ ...state.sale, useCredit: "" });
+    state.sale.useCredit = String(Math.min(credit.available, saleDue(state.sale)));
+    $("useCredit").value = state.sale.useCredit;
+    refreshLive();
+  });
+  $("payCreditBtn").addEventListener("click", () => guard(async () => {
+    const inv = state.previewInvoice;
+    if (!inv) return;
+    const r = await payWithCredit(inv.id);
+    if (r.error) { showError("payError", r.error); return; }
+    showError("payError", "");
+    state.previewInvoice = r.invoice;
+    renderAll();
+    notify(t("ret.creditUsed", { number: inv.invoiceNumber }));
+  }));
+  ReturnsUI.bind();
   $("saleReceiver").addEventListener("input", () => { state.sale.receivedBy = $("saleReceiver").value; refreshLive(); });
   for (const id of ["payReceiver", "payAmount"]) $(id).addEventListener("input", () => { state.newReceiver = $("payReceiver").value; if (state.previewInvoice) renderInvoice(); });
   const edits = $("receiverEdits");
@@ -6678,6 +6811,10 @@ if (globalThis.__INVOISY_TEST_EXPORTS__) {
   Object.assign(globalThis.__INVOISY_TEST_EXPORTS__, {
     normalizeProduct,
     normalizeTileSize,
+    ReturnsUI,
+    Returns,
+    saleCredit,
+    payWithCredit,
     formatTileSize,
     isTileSize,
     addToSale,

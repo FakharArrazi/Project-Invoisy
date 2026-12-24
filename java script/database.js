@@ -8,7 +8,7 @@
    to localStorage only to READ data an older version left there (migration).
    Loaded after validation.js and before script.js.
 
-   Stores (database "invoisy", versions 1 to 6)
+   Stores (database "invoisy", versions 1 to 7)
      products   one record per product            key: id
      invoices   one record per invoice            key: id   index: invoiceNumber (unique), date
                 (customer, items and payments are saved inside the invoice, as before)
@@ -41,6 +41,11 @@
      workerTransactions one record per salary advance, salary payment, salary adjustment or debt recovery  key: id   index: workerId, date
                         Nothing here stores a balance or a salary period: they are worked out from these records (Workers.compute).
                         A worker is never deleted (set inactive instead), so payroll history can not be lost.
+
+   Added in version 7 (customer returns; see returns.js)
+     returns            one record per Bon de retour, with what was done with its value (cash, credit on invoices)
+                        key: id   index: returnNumber (unique). Never deleted: a return is cancelled. Customer credit
+                        is not stored anywhere else; it is worked out from these records.
 
    Rules this file enforces
      - A change touching several records is ONE transaction: it is saved completely or not at all.
@@ -76,7 +81,7 @@
   const t = (key, params) => I18n.t(key, params);
 
   const DB_NAME = "invoisy";
-  const DB_VERSION = 6;
+  const DB_VERSION = 7;
   const PRODUCTS = "products";
   const INVOICES = "invoices";
   const DEBT_TRANSFERS = "debtTransfers";
@@ -91,9 +96,12 @@
   const ADVANCE_ALLOCATIONS = "advanceAllocations";
   const WORKERS = "workers";
   const WORKER_TRANSACTIONS = "workerTransactions";
+  const RETURNS = "returns";
+  const R = () => globalThis.Returns;
+  const RETURN_COUNTER_NAME = "return";
   const LEGACY_FILE_STORE = "kv";
   const DATA_STORES = [PRODUCTS, INVOICES, DEBT_TRANSFERS, SETTINGS, COUNTERS];
-  const ALL_STORES = [PRODUCTS, INVOICES, SETTINGS, COUNTERS, META, SUPPLIERS, PURCHASES, SUPPLIER_PAYMENTS, ATTACHMENTS, DEBT_TRANSFERS, SUPPLIER_DEPOSITS, ADVANCE_ALLOCATIONS, WORKERS, WORKER_TRANSACTIONS];
+  const ALL_STORES = [PRODUCTS, INVOICES, SETTINGS, COUNTERS, META, SUPPLIERS, PURCHASES, SUPPLIER_PAYMENTS, ATTACHMENTS, DEBT_TRANSFERS, SUPPLIER_DEPOSITS, ADVANCE_ALLOCATIONS, WORKERS, WORKER_TRANSACTIONS, RETURNS];
   const SETTINGS_KEY = "app";
   const COUNTER_NAME = "invoice";
   const PURCHASE_COUNTER_NAME = "purchase";
@@ -242,6 +250,10 @@
       workerTransactions.createIndex("workerId", "workerId");
       workerTransactions.createIndex("date", "date");
     }
+    if (oldVersion < 7) {
+      // Customer returns. Only a NEW store: nothing already saved is touched.
+      db.createObjectStore(RETURNS, { keyPath: "id" }).createIndex("returnNumber", "returnNumber", { unique: true });
+    }
     // Later versions: add `if (oldVersion < 7) { ... }` here. Never delete or rewrite existing stores in place.
   }
 
@@ -291,6 +303,9 @@
         else seen.add(r.id);
       }
     }
+    for (const r of x.returns || []) {
+      if (R().recordProblem(r)) problems.push(t("ret.problem.record", { number: label(r, "?") }));
+    }
     return problems;
   }
 
@@ -315,7 +330,7 @@
     const problems = validateRecords(c.products && c.products.put, c.invoices && c.invoices.put, c.settings, {
       suppliers: putsOf(c, "suppliers"), purchases: putsOf(c, "purchases"), supplierPayments: putsOf(c, "supplierPayments"), attachments: putsOf(c, "attachments"),
       supplierDeposits: putsOf(c, "supplierDeposits"), advanceAllocations: putsOf(c, "advanceAllocations"),
-      workers: putsOf(c, "workers"), workerTransactions: putsOf(c, "workerTransactions"),
+      workers: putsOf(c, "workers"), workerTransactions: putsOf(c, "workerTransactions"), returns: putsOf(c, "returns"),
     });
     problems.push(...validateTransfers(c.debtTransfers && c.debtTransfers.put));
     if (c.counter && (!Number.isInteger(c.counter.next) || c.counter.next < 0)) problems.push(t("data.badCounter"));
@@ -362,6 +377,8 @@
       workers: diffList(before.workers || [], after.workers || []),
       workerTransactions: diffList(before.workerTransactions || [], after.workerTransactions || []),
       attachments: { put: att.put || [], remove: att.remove || [] },
+      returns: diffList(before.returns || [], after.returns || []),
+      returnCounter: (after.returnCounter || 0) === (before.returnCounter || 0) ? null : { next: after.returnCounter || 0 },
       purchaseCounter: (after.purchaseCounter || 0) === (before.purchaseCounter || 0) ? null : { next: after.purchaseCounter || 0 },
     };
   }
@@ -369,7 +386,7 @@
   function isEmptyChange(c) {
     const none = (x) => !x || (!(x.put && x.put.length) && !(x.remove && x.remove.length));
     return none(c.products) && none(c.invoices) && !c.settings && !c.counter &&
-      none(c.debtTransfers) && none(c.suppliers) && none(c.purchases) && none(c.supplierPayments) && none(c.attachments) && none(c.supplierDeposits) && none(c.advanceAllocations) && none(c.workers) && none(c.workerTransactions) && !c.purchaseCounter;
+      none(c.debtTransfers) && none(c.suppliers) && none(c.purchases) && none(c.supplierPayments) && none(c.attachments) && none(c.supplierDeposits) && none(c.advanceAllocations) && none(c.workers) && none(c.workerTransactions) && !c.purchaseCounter && none(c.returns) && !c.returnCounter;
   }
 
   /* ---------- The database ---------- */
@@ -536,6 +553,8 @@
         // Workers in the order they were registered, their transactions in the order they happened. Older data has none.
         workers: [...(side.workers || [])].sort(byCreated),
         workerTransactions: [...(side.workerTransactions || [])].sort((a, b) => String(a.date).localeCompare(String(b.date)) || byCreated(a, b)),
+        returns: [...(side.returns || [])].sort((a, b) => String(a.returnNumber).localeCompare(String(b.returnNumber))),
+        returnCounter: Math.max(side.returnCounter || 0, R().highestNumber(side.returns)),
         purchaseCounter: Math.max(side.purchaseCounter || 0, P.highestReference(side.purchases || [])),
       };
     }
@@ -547,7 +566,7 @@
     async function loadAll(loadOptions) {
       const withAttachments = Boolean(loadOptions && loadOptions.withAttachments);
       return withTx(ALL_STORES, "readonly", async (tx) => {
-        const [products, invoices, settingsRecord, counterRecord, stateRecord, suppliers, purchases, supplierPayments, purchaseCounterRecord, attachments, transfers, supplierDeposits, advanceAllocations, workers, workerTransactions] = await Promise.all([
+        const [products, invoices, settingsRecord, counterRecord, stateRecord, suppliers, purchases, supplierPayments, purchaseCounterRecord, attachments, transfers, supplierDeposits, advanceAllocations, workers, workerTransactions, returns, returnCounterRecord] = await Promise.all([
           req(tx.objectStore(PRODUCTS).getAll()),
           req(tx.objectStore(INVOICES).getAll()),
           req(tx.objectStore(SETTINGS).get(SETTINGS_KEY)),
@@ -563,9 +582,12 @@
           req(tx.objectStore(ADVANCE_ALLOCATIONS).getAll()),
           req(tx.objectStore(WORKERS).getAll()),
           req(tx.objectStore(WORKER_TRANSACTIONS).getAll()),
+          req(tx.objectStore(RETURNS).getAll()),
+          req(tx.objectStore(COUNTERS).get(RETURN_COUNTER_NAME)),
         ]);
         const all = assemble(products, invoices, settingsRecord, counterRecord, stateRecord, {
           suppliers, purchases, supplierPayments, supplierDeposits, advanceAllocations, workers, workerTransactions, purchaseCounter: purchaseCounterRecord ? purchaseCounterRecord.value : 0,
+          returns, returnCounter: returnCounterRecord ? returnCounterRecord.value : 0,
         }, transfers);
         if (attachments) all.attachments = attachments;
         return all;
@@ -665,6 +687,15 @@
         if (why) throw invalid([`Invoice "${inv.invoiceNumber}" ${why}.`]);
       }
 
+      // A return is never deleted or rewritten (it is cancelled), so what was given back to a customer can always be traced.
+      const returnChanges = changes.returns || {};
+      const returnStore = tx.objectStore(RETURNS);
+      if ((returnChanges.remove || []).length) throw invalid([t("ret.problem.noDelete")]);
+      for (const r of returnChanges.put || []) {
+        const stored = await req(returnStore.get(r.id));
+        if (stored && R().historyProblem(stored, r)) throw invalid([t("ret.problem.record", { number: r.returnNumber })]);
+      }
+
       for (const id of productChanges.remove || []) products.delete(id);
       for (const p of productChanges.put || []) products.put(p);
       for (const id of invoiceChanges.remove || []) invoices.delete(id);
@@ -708,7 +739,23 @@
         }
       }
 
+      // Returns against the invoices as they will be: credit on both sides, never more returned than sold.
+      for (const r of returnChanges.put || []) returnStore.put(r);
+      if ((returnChanges.put || []).length || (invoiceChanges.put || []).length || (invoiceChanges.remove || []).length) {
+        const allReturns = await req(returnStore.getAll());
+        const hasCredit = (invoiceChanges.put || []).some((inv) => V.creditsOf(inv).length);
+        if (allReturns.length || hasCredit) {
+          const problems = R().problems(await req(invoices.getAll()), allReturns);
+          if (problems.length) throw invalid(problems);
+        }
+      }
+
       const counters = tx.objectStore(COUNTERS);
+      if (changes.returnCounter) {
+        const stored = await req(counters.get(RETURN_COUNTER_NAME));
+        if (changes.returnCounter.next < ((stored && stored.value) || 0)) throw invalid([t("ret.problem.counter")]);
+        counters.put({ name: RETURN_COUNTER_NAME, value: changes.returnCounter.next });
+      }
       const counterRecord = await req(counters.get(COUNTER_NAME));
       const stored = counterRecord ? counterRecord.value : 0;
       let next = stored;
@@ -1015,7 +1062,11 @@
       const allocationStore = tx.objectStore(ADVANCE_ALLOCATIONS);
       const workerStore = tx.objectStore(WORKERS);
       const workerTxStore = tx.objectStore(WORKER_TRANSACTIONS);
-      for (const store of [suppliers, purchases, payments, attachments, depositStore, allocationStore, workerStore, workerTxStore]) store.clear();
+      const returnStore = tx.objectStore(RETURNS);
+      for (const store of [suppliers, purchases, payments, attachments, depositStore, allocationStore, workerStore, workerTxStore, returnStore]) store.clear();
+      for (const r of data.returns || []) returnStore.put(r);
+      // Like the invoice counter, the return counter never goes backwards (restore() worked it out).
+      if (data.returnCounter > 0) tx.objectStore(COUNTERS).put({ name: RETURN_COUNTER_NAME, value: data.returnCounter });
       for (const w of data.workers || []) workerStore.put(w);
       for (const x of data.workerTransactions || []) workerTxStore.put(x);
       for (const s of data.suppliers || []) suppliers.put(s);
@@ -1030,7 +1081,7 @@
     // Reads back, inside the same transaction, what was just written. If anything differs the
     // transaction is aborted by the caller, so a bad write never commits.
     async function verifyDataset(tx, data, counter, purchaseCounter) {
-      const [products, invoices, settingsRecord, counterRecord, suppliers, purchases, payments, attachments, purchaseCounterRecord, transfers, deposits, allocations, workers, workerTransactions] = await Promise.all([
+      const [products, invoices, settingsRecord, counterRecord, suppliers, purchases, payments, attachments, purchaseCounterRecord, transfers, deposits, allocations, workers, workerTransactions, returns] = await Promise.all([
         req(tx.objectStore(PRODUCTS).getAll()),
         req(tx.objectStore(INVOICES).getAll()),
         req(tx.objectStore(SETTINGS).get(SETTINGS_KEY)),
@@ -1045,6 +1096,7 @@
         req(tx.objectStore(ADVANCE_ALLOCATIONS).getAll()),
         req(tx.objectStore(WORKERS).getAll()),
         req(tx.objectStore(WORKER_TRANSACTIONS).getAll()),
+        req(tx.objectStore(RETURNS).getAll()),
       ]);
       const fail = (what) => new DbError("VERIFY", t("db.verifyFailed", { what: t("db.what." + what) }));
       if (products.length !== data.products.length) throw fail("products");
@@ -1069,6 +1121,7 @@
         ["workers", workers, data.workers || [], (x) => x],
         ["workerTransactions", workerTransactions, data.workerTransactions || [], (x) => x],
         ["attachments", attachments, data.attachments || [], (x) => x],
+        ["returns", returns, data.returns || [], (x) => x],
       ];
       for (const [what, stored, wanted, clean] of sides) {
         if (stored.length !== wanted.length) throw fail(what);
@@ -1087,7 +1140,7 @@
       const extra = {
         suppliers: data.suppliers, purchases: data.purchases, supplierPayments: data.supplierPayments, attachments: data.attachments,
         supplierDeposits: data.supplierDeposits, advanceAllocations: data.advanceAllocations,
-        workers: data.workers, workerTransactions: data.workerTransactions,
+        workers: data.workers, workerTransactions: data.workerTransactions, returns: data.returns,
       };
       const problems = validateRecords(data.products, data.invoices, data.settings, extra);
       problems.push(...validateTransfers(data.debtTransfers));
@@ -1095,6 +1148,7 @@
       if (!problems.length) problems.push(...W.linkProblems(extra));
       // The ledger has to agree with the invoices it points at, or a balance could be owed twice after the restore.
       if (!problems.length) problems.push(...V.ledgerProblems(data.invoices, data.debtTransfers || []));
+      if (!problems.length) problems.push(...R().problems(data.invoices, data.returns || []));
       if (problems.length) throw invalid(problems);
       const expected = restoreOptions && restoreOptions.expectedRevision;
       const result = await withTx(ALL_STORES, "readwrite", async (tx) => {
@@ -1108,7 +1162,9 @@
         const counter = Math.max(counterRecord ? counterRecord.value : 0, data.counter || 0, V.highestInvoiceNumber(data.invoices));
         const purchaseCounter = Math.max(purchaseCounterRecord ? purchaseCounterRecord.value : 0, data.purchaseCounter || 0, P.highestReference(data.purchases || []));
         const next = { revision: state.revision + 1, lastSaved: nowIso() };
-        writeDataset(tx, data, counter, next, purchaseCounter);
+        const storedReturnCounter = await req(tx.objectStore(COUNTERS).get(RETURN_COUNTER_NAME));
+        const returnCounter = Math.max((storedReturnCounter && storedReturnCounter.value) || 0, data.returnCounter || 0, R().highestNumber(data.returns));
+        writeDataset(tx, { ...data, returnCounter }, counter, next, purchaseCounter);
         await verifyDataset(tx, data, counter, purchaseCounter);
         return { ...next, counter, purchaseCounter };
       });
@@ -1118,7 +1174,8 @@
         after.suppliers.length === (data.suppliers || []).length && after.purchases.length === (data.purchases || []).length &&
         after.supplierPayments.length === (data.supplierPayments || []).length && after.attachments.length === (data.attachments || []).length &&
         after.supplierDeposits.length === (data.supplierDeposits || []).length && after.advanceAllocations.length === (data.advanceAllocations || []).length &&
-        after.workers.length === (data.workers || []).length && after.workerTransactions.length === (data.workerTransactions || []).length;
+        after.workers.length === (data.workers || []).length && after.workerTransactions.length === (data.workerTransactions || []).length &&
+        after.returns.length === (data.returns || []).length;
       if (!same) throw new DbError("VERIFY", t("db.restoreVerify"));
       announce(result.revision);
       return {
@@ -1130,6 +1187,7 @@
           ...(after.advanceAllocations.length ? { advanceAllocations: after.advanceAllocations.length } : {}),
           ...(after.workers.length ? { workers: after.workers.length } : {}),
           ...(after.workerTransactions.length ? { workerTransactions: after.workerTransactions.length } : {}),
+          ...(after.returns.length ? { returns: after.returns.length } : {}),
         },
       };
     }
@@ -1340,7 +1398,7 @@
   }
 
   globalThis.InvoisyDB = {
-    DB_NAME, DB_VERSION, STORES: { PRODUCTS, INVOICES, SETTINGS, COUNTERS, META, SUPPLIERS, PURCHASES, SUPPLIER_PAYMENTS, ATTACHMENTS, DEBT_TRANSFERS, SUPPLIER_DEPOSITS, ADVANCE_ALLOCATIONS, WORKERS, WORKER_TRANSACTIONS }, DATA_STORES, ALL_STORES,
+    DB_NAME, DB_VERSION, STORES: { PRODUCTS, INVOICES, SETTINGS, COUNTERS, META, SUPPLIERS, PURCHASES, SUPPLIER_PAYMENTS, ATTACHMENTS, DEBT_TRANSFERS, SUPPLIER_DEPOSITS, ADVANCE_ALLOCATIONS, WORKERS, WORKER_TRANSACTIONS, RETURNS }, DATA_STORES, ALL_STORES,
     DbError, MSG, create, diff, isEmptyChange, validateChanges,
   };
 })();

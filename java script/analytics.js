@@ -101,6 +101,20 @@
         payByDay.set(rd, e);
       }
     }
+    // Cash handed back on a Bon de retour is money out on its date; cash received again (a cancelled return) comes back
+    // on its own date. Credit applied to invoices is not money and is in neither.
+    for (const ret of data.returns || []) {
+      for (const s of ret.settlements) {
+        if (s.type !== "cash") continue;
+        for (const [at, amount] of [[s.at, s.amount], ...(s.reversals || []).map((r) => [r.at, -r.amount])]) {
+          const rd = dayOf(at);
+          if (!rd) continue;
+          const e = payByDay.get(rd) || { paid: 0, refunded: 0 };
+          e.refunded = round2(e.refunded + amount);
+          payByDay.set(rd, e);
+        }
+      }
+    }
     return { rows, salesByDay, payByDay };
   }
 
