@@ -377,7 +377,6 @@ const state = {
   workers: [],            // the people the shop pays (workers.js); payroll is never mixed with sales, purchases or suppliers
   workerTransactions: [], // their salary advances, salary payments, adjustments and debt recoveries; balances are worked out from these
   returns: [],            // customer returns (returns.js): what came back and what was done with its value; credit is worked out from these
-  returnCounter: 0,       // numbers the returns (RET-000001), never goes backwards
   purchaseCounter: 0,     // numbers the internal purchase references (PUR-000001), never goes backwards
   lastSaved: "",          // when the data in the database was last changed
   revision: 0,            // the database revision this page has loaded; every save has to start from it
@@ -386,6 +385,7 @@ const state = {
   results: [],            // products currently listed in the picker
   selectedId: null,       // product selected in the picker
   previewInvoice: null,   // saved invoice shown in the preview (null = live sale)
+  previewReturn: null,    // id of the saved Bon de retour shown in the preview instead
   editingId: null,        // product being edited in the Stock form
   productFormOpen: false, // the Stock page's product form is open above the table (screen-only)
   stockSort: "name-asc",  // how the Stock table is ordered (screen-only; the stored product order never changes)
@@ -414,7 +414,6 @@ function applyData(d) {
   state.workerTransactions = d.workerTransactions || [];
   state.purchaseCounter = d.purchaseCounter || 0;
   state.returns = d.returns || [];
-  state.returnCounter = d.returnCounter || 0;
   state.lastSaved = d.lastSaved || "";
   if (d.revision !== undefined) state.revision = d.revision;
   I18n.setLanguage(state.settings.language);
@@ -426,7 +425,7 @@ function draftFromState() {
     products: state.products, invoices: state.invoices, debtTransfers: state.debtTransfers, settings: state.settings, counter: state.counter,
     suppliers: state.suppliers, purchases: state.purchases, supplierPayments: state.supplierPayments, purchaseCounter: state.purchaseCounter,
     supplierDeposits: state.supplierDeposits, advanceAllocations: state.advanceAllocations,
-    workers: state.workers, workerTransactions: state.workerTransactions, returns: state.returns, returnCounter: state.returnCounter,
+    workers: state.workers, workerTransactions: state.workerTransactions, returns: state.returns,
   });
   // Scanned supplier invoices are not kept in memory. A change that adds or removes one lists it here, and
   // it is saved in the same transaction as the purchase it belongs to.
@@ -519,7 +518,7 @@ async function persistData(draft) {
       products: state.products, invoices: state.invoices, debtTransfers: state.debtTransfers, settings: state.settings, counter: state.counter,
       suppliers: state.suppliers, purchases: state.purchases, supplierPayments: state.supplierPayments, purchaseCounter: state.purchaseCounter,
       supplierDeposits: state.supplierDeposits, advanceAllocations: state.advanceAllocations,
-      workers: state.workers, workerTransactions: state.workerTransactions, returns: state.returns, returnCounter: state.returnCounter,
+      workers: state.workers, workerTransactions: state.workerTransactions, returns: state.returns,
     },
     draft
   );
@@ -778,7 +777,8 @@ function importBackup(file, options) {
     }
     const incoming = parsed.data;
     const made = formatDateTime(parsed.exportedAt) || t("storage.unknown");
-    const nextNumber = formatInvoiceNumber(Math.max(state.counter, incoming.counter) + 1);
+    // Returns still carrying RET numbers are given the next invoice numbers when restored.
+    const nextNumber = formatInvoiceNumber(Math.max(state.counter, incoming.counter) + (incoming.returns || []).filter(Returns.isLegacy).length + 1);
     const noted = parsed.warnings.slice(0, 3).map((w) => "\n- " + w).join("") + (parsed.warnings.length > 3 ? "\n- " + t("storage.andMore", { n: parsed.warnings.length - 3 }) : "");
     const ok = confirm((options && options.intro ? options.intro + "\n\n" : "") + t(desktopApp ? "desktop.confirmRestore" : "storage.confirmRestore", {
       backup: describeData(incoming), made, current: describeData(state), next: nextNumber,
@@ -2302,7 +2302,7 @@ function clearSale() {
   $("discountType").value = "amount";
   showError("saleError", "");
   showError("addError", "");
-  state.previewInvoice = null;
+  state.previewInvoice = state.previewReturn = null;
   state.debtUi = { armed: false, dismissedKey: null, suggestions: [], suggestIndex: -1 };   // the next sale starts with a clean slate: the warning shows again
   renderSale();
   renderInvoice();
@@ -2583,7 +2583,7 @@ function saleDoneAction(action) {
 
 function answerSaleDone(done, action) {
   if (action === "new") {
-    state.previewInvoice = null;
+    state.previewInvoice = state.previewReturn = null;
     renderInvoice();
     const search = $("search");
     if (search && search.focus) search.focus();
@@ -3425,6 +3425,7 @@ async function recordRefund(id, rawAmount) {
 
 // Opens the Sell page on a saved invoice. { error } when it can not be edited now.
 function startEditInvoice(id) {
+  state.previewReturn = null;
   const inv = state.invoices.find((i) => i.id === id);
   if (!inv) return { error: t("edit.gone") };
   if (!canWrite()) { const error = blockedMessage(); notify(error, "error"); return { error }; }
@@ -3647,7 +3648,7 @@ function renderReceiverEdits() {
 function viewInvoice(id) {
   const inv = state.invoices.find((i) => i.id === id);
   if (!inv) return;
-  state.previewInvoice = inv;
+  state.previewInvoice = inv; state.previewReturn = null;
   state.newReceiver = ""; state.receiverDraft = null;
   $("payAmount").value = "";
   $("payReceiver").value = "";
@@ -3711,15 +3712,15 @@ function onPrintShortcut(e) {
   if (state.view !== "sell" || state.invoiceEdit) return;
   e.preventDefault();
   if (printAsk || document.querySelector("dialog[open]")) return;
-  if (ReturnsUI.active()) { ReturnsUI.print(); return; }
+  if (ReturnsUI.showing()) { ReturnsUI.print(); return; }
   choosePrintDocument((docType) => printInvoice(undefined, docType));
 }
 
 // Prints at once, as the given document. The screens call choosePrintDocument, which ends here.
 function printInvoice(invoice, docType = "delivery") {
   if (invoice) {
-    ReturnsUI.leave();   // an invoice asked for by name is printed, not the return being made on the Sell page
-    state.previewInvoice = invoice;
+    ReturnsUI.leave();   // an invoice asked for by name is printed, not a return
+    state.previewInvoice = invoice; state.previewReturn = null;
     renderInvoice();
   }
   // The document title becomes the suggested file name when saving as PDF.
@@ -4184,7 +4185,7 @@ function renderTotals() {
 
 // Updates totals, line totals and the preview without rebuilding the inputs (keeps focus).
 function refreshLive() {
-  if (!state.invoiceEdit) state.previewInvoice = null;
+  if (!state.invoiceEdit) state.previewInvoice = state.previewReturn = null;
   $("saleBody").querySelectorAll("tr[data-id]").forEach((row) => {
     const item = findSaleItem(row.dataset.id);
     if (!item) return;
@@ -4462,7 +4463,7 @@ function invoiceFooterHtml(inv, page, total) {
 function buildPrintPages() {
   if (document.body.dataset.printing || typeof InvoicePrint === "undefined") return;   // a purchase or collection document is printed instead
   try {
-    if (ReturnsUI.active()) {
+    if (ReturnsUI.showing() && !state.invoiceEdit) {
       const pieces = ReturnsUI.printPieces();
       if (!pieces) { clearPrintPages(); return; }
       InvoicePrint.paginate($("invoicePages"), pieces.items, pieces.options);
@@ -4679,6 +4680,8 @@ function renderInvoice() {
   renderReceiverEdits();
   cancelScheduledPreview();
   if (ReturnsUI.active()) { ReturnsUI.preview(); return; }
+  if (state.previewReturn && !state.invoiceEdit) { ReturnsUI.showSaved(); return; }
+  $("returnBox").hidden = true;
   // While an invoice is being corrected the preview shows the corrected invoice (not saved yet) and nothing can be printed from it.
   const editing = Boolean(state.invoiceEdit);
   const saved = state.previewInvoice;
@@ -4812,7 +4815,7 @@ function renderCategoryList() {
 // What the history screen shows: the search box, the two filters and the sort, which all work together.
 // Payment and delivery are independent filters. "Delivered" = every item handed over (an invoice that does not track deliveries
 // handed everything over at the sale); "Not delivered" = something is still to collect (partly delivered included).
-const invoiceView = { pay: "all", delivery: "all", sortKey: null, sortDir: 1 };
+const invoiceView = { type: "all", pay: "all", delivery: "all", sortKey: null, sortDir: 1 };
 
 const PAYMENT_RANK = { unpaid: 0, partial: 1, paid: 2, transferred: 3, cancelled: 4 };
 
@@ -4870,6 +4873,8 @@ function setInvoiceSort(key) {
 function clearInvoiceFilters() {
   invoiceView.pay = "all";
   invoiceView.delivery = "all";
+  invoiceView.type = "all";
+  $("invoiceTypeFilter").value = "all";
   invoiceView.sortKey = null;
   invoiceView.sortDir = 1;
   $("invoiceFilter").value = "";
@@ -4883,15 +4888,18 @@ function renderInvoices() {
 }
 
 function renderInvoicesNow() {
-  const hasInvoices = state.invoices.length > 0;
+  const documents = state.invoices.length + state.returns.length;
+  const hasInvoices = documents > 0;
   const query = $("invoiceFilter").value;
-  const list = searchInvoices(query);
-  const narrowed = Boolean(query.trim()) || invoiceView.pay !== "all" || invoiceView.delivery !== "all" || invoiceView.sortKey !== null;
+  const list = DocumentsUI.search(query);
+  DocumentsUI.renderHistory(query);
+  $("invoiceTypeFilter").hidden = !state.returns.length;
+  const narrowed = Boolean(query.trim()) || invoiceView.pay !== "all" || invoiceView.delivery !== "all" || invoiceView.type !== "all" || invoiceView.sortKey !== null;
   $("invoiceFilter").hidden = !hasInvoices;
   $("invoiceFilters").hidden = !hasInvoices;
   $("invoiceClear").hidden = !narrowed;
   $("invoiceSearchClear").hidden = !query;
-  $("invoiceCount").textContent = hasInvoices ? t("invoices.count", { shown: list.length, total: state.invoices.length }) : "";
+  $("invoiceCount").textContent = hasInvoices ? t(state.returns.length ? "ret.documentCount" : "invoices.count", { shown: list.length, total: documents }) : "";
   document.querySelectorAll("[data-sort-th]").forEach((th) => {
     const on = th.dataset.sortTh === invoiceView.sortKey;
     if (on) th.setAttribute("aria-sort", invoiceView.sortDir > 0 ? "ascending" : "descending");
@@ -4904,8 +4912,9 @@ function renderInvoicesNow() {
     ? `<p class="muted">${esc(query.trim() ? t("invoices.noMatch", { query }) : t("invoices.noMatchFilters"))}</p>` +
       `<div class="actions"><button type="button" class="btn" data-action="clear-filters">${esc(t("invoices.clearFilters"))}</button></div>`
     : `<p><strong>${esc(t("invoices.none"))}</strong></p><p class="muted">${esc(t("invoices.noneHint"))}</p>`;
-  const listKey = [query, invoiceView.pay, invoiceView.delivery, invoiceView.sortKey, invoiceView.sortDir].join("\u0000");
+  const listKey = [query, invoiceView.pay, invoiceView.delivery, invoiceView.type, invoiceView.sortKey, invoiceView.sortDir].join("\u0000");
   drawRows($("invoiceBody"), list, (inv) => {
+    if (DocumentsUI.isReturn(inv)) return DocumentsUI.returnRowHtml(inv);
     const pay = paymentInfo(inv);
     const label = t({ paid: "badge.paid", partial: "badge.partial", unpaid: "badge.unpaid", transferred: "badge.transferred", cancelled: "badge.cancelled" }[pay.cls]);
     const cancelled = pay.cls === "cancelled";
@@ -4915,6 +4924,7 @@ function renderInvoicesNow() {
     if (pay.carried > 0) notes.push(t("invoices.inclCarried", { amount: money(pay.carried, inv.currency) }));
     if (pay.transferredOut > 0) notes.push(t("invoices.carriedTo", { amount: money(pay.transferredOut, inv.currency), numbers: carriedToNumbers(inv) }));
     if (pay.refundDue > 0) notes.push(t("invoices.refundDue", { amount: money(pay.refundDue, inv.currency) }));
+    if (pay.credited > 0) notes.push(`${t("ret.creditApplied")}: ${money(pay.credited, inv.currency)}`);
     if (pay.refunded > 0) notes.push(t(cancelled ? "invoices.refundedCancelled" : "invoices.refunded", { amount: money(pay.refunded, inv.currency), date: cancelled ? formatDate(inv.cancellation.at) : "" }));
     // Delivery is its own status, shown under the payment status.
     const delivery = Validation.deliveryDetail(inv);
@@ -5958,7 +5968,7 @@ function submitCustomDialog() {
   closeCustomDialog();
   showError("addError", "");
   showError("saleError", "");
-  state.previewInvoice = null;
+  state.previewInvoice = state.previewReturn = null;
   renderSale();
   renderInvoice();
   return result;
@@ -6025,7 +6035,7 @@ function restoreSaleDone() {
   if (!pending || state.saleDone) return false;
   const invoice = state.invoices.find((i) => i.id === pending.id);
   if (!invoice) { rememberSaleDone(null); return false; }
-  state.previewInvoice = invoice;
+  state.previewInvoice = invoice; state.previewReturn = null;
   renderInvoice();
   openSaleDoneDialog(invoice);
   return true;
@@ -6094,7 +6104,7 @@ function showView(name, options) {
   if (keepPreview) ReturnsUI.leave();   // a saved invoice is being opened: it is shown by the Sale side of this page
   if (name === "sell") {
     notes = syncSaleWithProducts();
-    if (!keepPreview && previous !== "sell") state.previewInvoice = null;
+    if (!keepPreview && previous !== "sell") state.previewInvoice = state.previewReturn = null;
   }
   if (name === "settings" && previous !== "settings") FOLDING_PANELS.forEach((id) => setSettingsPanelOpen(id, false));   // folded each time Settings is opened
   if (name === "settings") fillSettingsForm();
@@ -6213,7 +6223,7 @@ function bindEvents() {
       notify(I18n.tn("sale.areaToBoxes", c.boxes, { requested: numberFormat.format(c.requested), exact: numberFormat.format(c.exact), area: numberFormat.format(c.area) }));
     }
     state.selectedId = null;
-    state.previewInvoice = null;
+    state.previewInvoice = state.previewReturn = null;
     search.value = "";
     $("addQty").value = 1;
     renderResults();
@@ -6251,7 +6261,7 @@ function bindEvents() {
       const result = setSalePartial(toggle.closest("tr").dataset.id, toggle.checked);
       if (result.error) notify(result.error, "error");
       showError("saleError", "");
-      state.previewInvoice = null;
+      state.previewInvoice = state.previewReturn = null;
       renderSale();
       renderInvoice();
       return;
@@ -6266,7 +6276,7 @@ function bindEvents() {
         return;
       }
       if (result.merged) {
-        state.previewInvoice = null;
+        state.previewInvoice = state.previewReturn = null;
         renderSale();
         renderInvoice();
         return;
@@ -6279,7 +6289,7 @@ function bindEvents() {
       if (result.priceReset) notify(t("sell.priceReset", { unit: unitLabel(line.priceUnit || line.sellingUnit, 1).toLowerCase() }));
       row.querySelector(".qty-input").min = whole ? 1 : 0;
       row.querySelector(".qty-input").step = whole ? 1 : "any";
-      state.previewInvoice = null;
+      state.previewInvoice = state.previewReturn = null;
       refreshLive();
       return;
     }
@@ -6299,7 +6309,7 @@ function bindEvents() {
     if (!btn) return;
     removeFromSale(btn.closest("tr").dataset.id);
     showError("saleError", "");
-    state.previewInvoice = null;
+    state.previewInvoice = state.previewReturn = null;
     renderSale();
     renderInvoice();
   });
@@ -6446,6 +6456,7 @@ function bindEvents() {
     notify(t("ret.creditUsed", { number: inv.invoiceNumber }));
   }));
   ReturnsUI.bind();
+  DocumentsUI.bind();
   $("saleReceiver").addEventListener("input", () => { state.sale.receivedBy = $("saleReceiver").value; refreshLive(); });
   for (const id of ["payReceiver", "payAmount"]) $(id).addEventListener("input", () => { state.newReceiver = $("payReceiver").value; if (state.previewInvoice) renderInvoice(); });
   const edits = $("receiverEdits");
@@ -6525,6 +6536,7 @@ function bindEvents() {
     const btn = e.target.closest("button[data-action]");
     if (!btn) return;
     const id = btn.closest("tr").dataset.id;
+    if (DocumentsUI.rowAction(btn.dataset.action, id)) return;
     if (btn.dataset.action === "view") viewInvoice(id);
     else if (btn.dataset.action === "pay") { viewInvoice(id); $("payAmount").focus(); }
     else if (btn.dataset.action === "collect") {
@@ -6660,7 +6672,7 @@ function bindEvents() {
   // The printed pages are laid out whenever the browser is about to print: the Print button, Ctrl+P or the browser menu.
   window.addEventListener("beforeprint", buildPrintPages);
   $("backToSale").addEventListener("click", () => {
-    state.previewInvoice = null;
+    state.previewInvoice = state.previewReturn = null;
     renderInvoice();
   });
 
@@ -6812,6 +6824,7 @@ if (globalThis.__INVOISY_TEST_EXPORTS__) {
     normalizeProduct,
     normalizeTileSize,
     ReturnsUI,
+    DocumentsUI,
     Returns,
     saleCredit,
     payWithCredit,

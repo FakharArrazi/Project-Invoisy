@@ -10,16 +10,17 @@
    ========================================================================== */
 
 const ReturnsUI = (() => {
-  const freshDraft = () => ({ id: uid(), customer: { name: "", phone: "", address: "" }, identity: null, lines: [], cash: "", allocations: {}, note: "" });
+  const freshDraft = () => ({ id: uid(), customer: { name: "", phone: "", address: "" }, identity: null, lines: [], cash: "", allocations: {}, note: "", method: "" });
   let on = false;
   let draft = null;
-  let viewing = null;      // id of the saved return shown in the preview (null = the draft)
   let suggestions = [];
   let shapes = {};         // what each list was last drawn from, so typing never rebuilds the box being typed in
 
   const active = () => on;
   const current = () => draft || (draft = freshDraft());
-  const saved = () => (viewing ? state.returns.find((r) => r.id === viewing) || null : null);
+  // A saved Bon de retour opened in the preview (state.previewReturn), as a saved invoice is (state.previewInvoice).
+  const saved = () => (state.previewReturn ? state.returns.find((r) => r.id === state.previewReturn) || null : null);
+  const showing = () => on || Boolean(saved());
   const directory = () => Returns.directory(state.invoices, state.returns, state.debtTransfers);
   const groupNow = () => Returns.confirmedGroup(state, current().customer, current().identity);
   const unitText = (unit, qty) => (Calc.isUnit(unit) ? unitLabel(unit, qty) : unit);
@@ -38,9 +39,8 @@ const ReturnsUI = (() => {
 
   function enter() {
     if (state.invoiceEdit) { notify(t("ret.finishEdit"), "error"); return; }
-    viewing = null;
     shapes = {};
-    state.previewInvoice = null;
+    state.previewInvoice = state.previewReturn = null;
     show(true);
     renderAll();
   }
@@ -53,8 +53,16 @@ const ReturnsUI = (() => {
 
   function toSale() {
     leave();
-    state.previewInvoice = null;
+    state.previewInvoice = state.previewReturn = null;
     renderAll();
+  }
+
+  function view(id) {
+    const ret = state.returns.find((r) => r.id === id);
+    if (!ret) return;
+    state.previewInvoice = null;
+    state.previewReturn = id;
+    showView("sell", { keepPreview: true });
   }
 
   /* ---------- The draft ---------- */
@@ -68,9 +76,9 @@ const ReturnsUI = (() => {
 
   function clearDraft() {
     draft = freshDraft();
-    viewing = null;
     shapes = {};
     fillCustomer();
+    document.querySelectorAll('input[name="retMethod"]').forEach((el) => { el.checked = false; });
     for (const id of ["retCash", "retNote", "retSearch", "retManualName", "retManualQty", "retManualPrice", "retManualUnit"]) $(id).value = "";
     showError("retError", "");
   }
@@ -103,7 +111,6 @@ const ReturnsUI = (() => {
 
   function customerChanged() {
     current().allocations = {};
-    viewing = null;
     update();
   }
 
@@ -119,7 +126,6 @@ const ReturnsUI = (() => {
       fillCustomer();
     }
     d.lines.push({ lineId: uid(), source: "invoice", invoiceId, key, qty: String(Math.min(1, goods.returnableQty)), unit: goods.unit, restock: true });
-    viewing = null;
     update();
   }
 
@@ -138,7 +144,6 @@ const ReturnsUI = (() => {
     });
     for (const id of ["retManualName", "retManualQty", "retManualPrice", "retManualUnit"]) $(id).value = "";
     showError("retError", "");
-    viewing = null;
     update();
   }
 
@@ -155,11 +160,24 @@ const ReturnsUI = (() => {
       const r = await commit((data) => Returns.apply(data, d, { extra }));
       if (r.error) { showError("retError", r.error); notify(r.error, "error"); return; }
       clearDraft();
-      viewing = r.record.id;
-      renderAll();
+      view(r.record.id);   // shown like a saved invoice: its document, and what is left to settle
       onDebtDataChanged();
       notify(t("ret.saved", { number: r.record.returnNumber }));
       if (andPrint) print();
+    });
+  }
+
+  // Settles what is left on the saved return being looked at: cash now, or credit on one of the customer's invoices.
+  function settle(request) {
+    const ret = saved();
+    if (!ret) return Promise.resolve();
+    return guard(async () => {
+      const r = await commit((data) => Returns.settle(data, ret.id, request));
+      if (r.error) { showError("returnBoxError", r.error); return; }
+      shapes = {};
+      renderAll();
+      onDebtDataChanged();
+      notify(t("ret.settled", { number: ret.returnNumber }));
     });
   }
 
@@ -190,18 +208,17 @@ const ReturnsUI = (() => {
 
   /* ---------- The document ---------- */
 
-  // The saved return being looked at, or the draft as it would be saved.
-  function documentData() {
-    const ret = saved();
-    if (ret) return ret;
+  // The draft as it would be saved.
+  function draftDocument() {
     const d = current();
     const plan = Returns.plan(state, d);
     const settlements = [];
     if (plan.cash > 0) settlements.push({ type: "cash", amount: plan.cash });
     for (const a of plan.allocations) settlements.push({ type: "invoice", amount: a.amount, invoiceNumber: a.invoiceNumber });
     return {
-      returnNumber: Returns.formatNumber(Math.max(state.returnCounter, Returns.highestNumber(state.returns)) + 1), date: new Date().toISOString(), status: "posted",
+      returnNumber: Returns.nextNumber(state), date: new Date().toISOString(), status: "posted",
       customer: d.customer, items: plan.items, total: plan.total, settlements, note: d.note.trim(), sellerName: sellerNameOf(state.settings),
+      unchosen: !d.method,   // nothing is said about the settlement until it is chosen
     };
   }
 
@@ -212,9 +229,12 @@ const ReturnsUI = (() => {
     const amt = (n) => numberFormat.format(displayAmount(n));
     const cust = { ...ret.customer, name: ret.customer.name || WALK_IN };
     const head = invoiceHeadHtml(biz, state.settings.logo, "return");
+    const originals = [...new Set(ret.items.map((i) => i.invoiceNumber).filter(Boolean))].join(", ");
     const meta = `<div class="inv-meta inv-meta-row">
       <div class="inv-party"><div class="label">${esc(t("inv.customer"))}</div>${customerLinesHtml(cust)}</div>
-      <div class="right"><div><span class="label">${esc(t("ret.number"))}</span> ${esc(ret.returnNumber)}</div><div><span class="label">${esc(t("inv.date"))}</span> ${esc(formatDateTime(ret.date))}</div></div>
+      <div class="right"><div><span class="label">${esc(t("ret.number"))}</span> ${esc(ret.returnNumber)}</div><div><span class="label">${esc(t("inv.date"))}</span> ${esc(formatDateTime(ret.date))}</div>${
+        originals ? `<div><span class="label">${esc(t("ret.originalInvoice"))}</span> ${esc(originals)}</div>` : ""}${
+        ret.legacyNumber ? `<div><span class="label">${esc(t("ret.formerRef"))}</span> ${esc(ret.legacyNumber)}</div>` : ""}</div>
     </div>`;
     // A draft printed through the browser's own menu must never pass for a saved document.
     const banner = !ret.id ? `<div class="inv-cancelled"><strong>${esc(t("ret.previewDraft"))}</strong></div>` : ret.cancellation
@@ -228,18 +248,17 @@ const ReturnsUI = (() => {
     });
     const thead = `<thead><tr><th>${esc(t("inv.product"))}</th><th class="num">${esc(t("ret.returnedQty"))}</th><th class="num">${esc(t("ret.originalPrice", { currency: cur }))}</th><th class="num">${esc(t("inv.lineTotal", { currency: cur }))}</th></tr></thead>`;
     const table = (list) => `<table class="inv-table">${thead}<tbody>${list.join("")}</tbody></table>`;
-    // What was done with the value, as it was decided (later use of the credit is in the customer's history).
-    const given = ret.settlements.filter((s) => !s.at || s.at === ret.date);
-    const inCash = given.filter((s) => s.type === "cash").reduce((n, s) => n + s.amount, 0);
-    const onInvoices = given.filter((s) => s.type === "invoice");
-    const kept = Math.max(0, Validation.round2(ret.total - given.reduce((n, s) => n + s.amount, 0)));
+    // How the value stands now: handed back in cash, applied to invoices, and what is still the customer's credit.
+    const inCash = Returns.settledBy(ret, "cash");
+    const onInvoices = ret.settlements.filter((s) => s.type === "invoice" && Validation.netAmount(s) > 0);
+    const left = ret.unchosen ? 0 : Returns.available(ret);
     const row = (label, value, cls) => `<tr${cls ? ` class="${cls}"` : ""}><td>${esc(label)}</td><td>${esc(cash(value))}</td></tr>`;
     const summary = `<div class="inv-summary"><table class="inv-totals">
       ${row(t("ret.totalValue"), ret.total, "grand")}
       ${inCash > 0 ? row(t("ret.cashRefunded"), inCash) : ""}
-      ${onInvoices.map((s) => row(t("ret.appliedTo", { number: s.invoiceNumber }), s.amount)).join("")}
-      ${kept > 0 ? row(t("ret.keptAsCredit"), kept) : ""}
-    </table></div>`;
+      ${onInvoices.map((s) => row(t("ret.appliedTo", { number: s.invoiceNumber }), Validation.netAmount(s))).join("")}
+      ${left > 0 ? row(t("ret.availableCredit"), left) : ""}
+    </table>${Returns.isPosted(ret) && !ret.unchosen ? `<p class="inv-status">${esc(t("ret.settlement"))}: ${esc(t("ret.method." + Returns.methodOf(ret)))}</p>` : ""}</div>`;
     const note = ret.note ? `<section class="inv-delivery"><h3>${esc(t("ret.note"))}</h3><div class="inv-delivery-lines">${esc(ret.note)}</div></section>` : "";
     const sign = `<div class="ret-signatures"><div>${esc(t("ret.signCustomer"))}</div><div>${esc(t("ret.signShop"))}</div></div>`;
     const items = [
@@ -255,11 +274,10 @@ const ReturnsUI = (() => {
     return { items, options, html: head + meta + banner + table(rows) + summary + note + sign };
   }
 
-  const printPieces = () => (on ? pieces(documentData()) : null);
+  const printPieces = () => (on ? pieces(draftDocument()) : saved() ? pieces(saved()) : null);
 
-  function preview() {
-    const ret = saved();
-    const doc = documentData();
+  // Puts a return document in the preview panel, in place of the invoice.
+  function paint(doc, status, unsaved, canPrint) {
     const built = pieces(doc);
     if (!renderPreviewSheets(doc, built)) {
       $("invoice").classList.toggle("inv-sheets", false);
@@ -267,11 +285,59 @@ const ReturnsUI = (() => {
       $("invoice").innerHTML = built.html;
     }
     clearPrintPages();
-    $("previewStatus").textContent = ret ? t("ret.previewSaved", { number: ret.returnNumber }) : t("ret.previewDraft");
-    $("previewStatus").classList.toggle("preview-unsaved", !ret);
+    $("previewStatus").textContent = status;
+    $("previewStatus").classList.toggle("preview-unsaved", unsaved);
     $("invoice").classList.toggle("invoice-unsaved", false);
-    for (const id of ["backToSale", "editInvoiceBtn", "pdfBtn", "payBox", "deliveryBox"]) $(id).hidden = true;
-    $("printBtn").hidden = !ret;   // only a saved return is printed: a draft must not pass for one
+    for (const id of ["editInvoiceBtn", "pdfBtn", "payBox", "deliveryBox", "receiverEdits"]) $(id).hidden = true;
+    $("printBtn").hidden = !canPrint;
+  }
+
+  // Return mode: the draft. It is only printed once saved, so it can't pass for a document.
+  function preview() {
+    $("returnBox").hidden = true;
+    $("backToSale").hidden = true;
+    paint(draftDocument(), t("ret.previewDraft"), true, false);
+  }
+
+  // A saved return opened from the Invoices page (or just saved): document, settlement and what can still be done.
+  function showSaved() {
+    const ret = saved();
+    paint(ret, t("ret.previewSaved", { number: ret.returnNumber }), false, true);
+    $("backToSale").hidden = false;
+    $("returnBox").hidden = false;
+    renderReturnBox(ret);
+  }
+
+  const invoiceFacts = (x) => t("ret.invoiceFacts", { total: money(Validation.amountDue(x.invoice), x.invoice.currency), paid: money(Validation.netPaid(x.invoice), x.invoice.currency), remaining: money(x.remaining, x.invoice.currency) });
+
+  function renderReturnBox(ret) {
+    const options = Returns.isPosted(ret) ? Returns.settlementOptions(state, ret) : null;
+    const shape = [I18n.language(), currencyUnit(), ret.id, ret.status, ret.settlements.map((s) => [s.id, Validation.netAmount(s)]), options && [options.cashLimit, options.targets.map((x) => [x.invoice.id, x.remaining])]];
+    draw("returnBox", shape, () => {
+      const cur = ret.currency;
+      const row = (label, value, cls) => `<div${cls ? ` class="${cls}"` : ""}><span>${esc(label)}</span><span>${esc(value)}</span></div>`;
+      const applied = ret.settlements.filter((s) => s.type === "invoice" && Validation.netAmount(s) > 0);
+      let html = `<div class="totals">${row(t("ret.title"), ret.returnNumber)}${row(t("ret.totalValue"), money(ret.total, cur))}` +
+        row(t("ret.cashRefunded"), money(Returns.settledBy(ret, "cash"), cur)) +
+        row(t("ret.creditApplied"), money(Returns.settledBy(ret, "invoice"), cur)) +
+        applied.map((s) => row("→ " + s.invoiceNumber + " · " + formatDate(s.at), money(Validation.netAmount(s), cur), "muted small")).join("") +
+        row(t("ret.availableCredit"), money(Returns.available(ret), cur), "grand") + "</div>";
+      if (!options) return html + `<p class="muted">${esc(t("ret.status.cancelled"))}</p>`;
+      if (options.available > 0) {
+        html += `<div class="ret-settle-now"><div class="field"><label for="returnCash">${esc(t("ret.refundNow", { max: money(options.cashLimit, cur) }))}</label><div class="ret-inline"><input type="number" id="returnCash" min="0" step="any" value="${options.cashLimit > 0 ? esc(String(options.cashLimit)) : ""}"${options.cashLimit > 0 ? "" : " disabled"}>` +
+          `<button type="button" class="btn" data-settle="cash"${options.cashLimit > 0 ? "" : " disabled"}>${esc(t("ret.recordRefund"))}</button></div></div>`;
+        if (options.targets.length) {
+          html += `<div class="field"><label for="returnInvoice">${esc(t("ret.applyToInvoice"))}</label><select id="returnInvoice">` +
+            options.targets.map((x) => `<option value="${esc(x.invoice.id)}" data-remaining="${x.remaining}" data-facts="${esc(invoiceFacts(x))}">${esc(x.invoice.invoiceNumber + " · " + formatDate(x.invoice.date))}</option>`).join("") +
+            `</select><p class="muted small" id="returnInvoiceFacts">${esc(invoiceFacts(options.targets[0]))}</p><div class="ret-inline"><input type="number" id="returnAmount" min="0" step="any" aria-label="${esc(t("ret.amountToApply"))}" value="${esc(String(Math.min(options.available, options.targets[0].remaining)))}">` +
+            `<button type="button" class="btn" data-settle="invoice">${esc(t("ret.apply"))}</button></div></div>`;
+        } else html += `<p class="muted small">${esc(t("ret.noUnpaid"))}</p>`;
+        html += "</div>";
+      }
+      html += `<p class="error" id="returnBoxError" role="alert"></p><div class="ret-cancel"><input type="text" id="retCancelReason" maxlength="200" placeholder="${esc(t("ret.cancelReason"))}" aria-label="${esc(t("ret.cancelReason"))}">` +
+        `<button type="button" class="btn small danger" data-ret-cancel="${esc(ret.id)}">${esc(t("ret.cancel"))}</button></div>`;
+      return html;
+    });
   }
 
   function print() {
@@ -281,6 +347,15 @@ const ReturnsUI = (() => {
     document.title = ret.returnNumber;
     window.addEventListener("afterprint", () => { document.title = original; }, { once: true });
     window.print();
+  }
+
+  // Prints a saved return from the Invoices page, without leaving it (as printing an invoice does).
+  function printSaved(id) {
+    leave();
+    state.previewInvoice = null;
+    state.previewReturn = id;
+    window.addEventListener("afterprint", () => { if (state.view !== "sell") state.previewReturn = null; }, { once: true });
+    print();
   }
 
   /* ---------- Drawing the screen ---------- */
@@ -359,13 +434,18 @@ const ReturnsUI = (() => {
   function renderSettlement(plan) {
     const d = current();
     $("retTotal").textContent = money(plan.total);
+    $("retCashBox").hidden = d.method !== "cash" && d.method !== "invoice";
+    $("retCashLabel").textContent = t(d.method === "invoice" ? "ret.cashAlso" : "ret.cashNow");
+    const full = Math.min(plan.total, plan.cashLimit);
+    $("retCash").placeholder = d.method === "cash" ? String(full) : "0";
+    $("retCashHint").textContent = !plan.items.length ? "" : d.method === "cash" ? t("ret.cashEmptyMeans", { max: money(full) }) : t("ret.cashUpTo", { max: money(full) });
+    $("retTargets").hidden = d.method !== "invoice";
     draw("retTargets", [I18n.language(), currencyUnit(), plan.targets.map((x) => [x.invoice.id, x.remaining])], () => (plan.targets.length
-      ? `<p class="ret-sub">${esc(t("ret.unpaidInvoices"))}</p>` + plan.targets.map((x) => `<div class="pay-input"><label for="retA-${esc(x.invoice.id)}">${esc(t("ret.owes", { number: x.invoice.invoiceNumber, date: formatDate(x.invoice.date), amount: money(x.remaining, x.invoice.currency) }))}</label>` +
+      ? `<p class="ret-sub">${esc(t("ret.unpaidInvoices"))}</p>` + plan.targets.map((x) => `<div class="pay-input"><label for="retA-${esc(x.invoice.id)}"><strong>${esc(x.invoice.invoiceNumber)}</strong> · ${esc(formatDate(x.invoice.date))}<span class="muted small ret-facts">${esc(invoiceFacts(x))}</span></label>` +
         `<input type="number" min="0" step="any" id="retA-${esc(x.invoice.id)}" data-ret-alloc="${esc(x.invoice.id)}" value="${esc(d.allocations[x.invoice.id] || "")}" placeholder="0"></div>`).join("") +
         `<button type="button" class="btn small" data-ret-auto>${esc(t("ret.autoFill"))}</button>`
       : `<p class="muted small">${esc(t("ret.noUnpaid"))}</p>`));
-    $("retCredit").textContent = money(plan.credit);
-    $("retCashHint").textContent = plan.items.length ? t("ret.cashUpTo", { max: money(Math.min(plan.total, plan.cashLimit)) }) : "";
+    $("retCredit").textContent = d.method ? money(plan.credit) : "—";
     const has = d.lines.length > 0;
     showError("retError", has ? [...new Set(plan.errors.filter((e) => !plan.rows.some((r) => r.error === e)))].join("\n") : "");
     $("retWarn").textContent = plan.warnings.join(" ");
@@ -375,34 +455,11 @@ const ReturnsUI = (() => {
   }
 
   function renderAccount(group) {
-    const ret = saved();
-    const mine = group || (ret ? directory().find((g) => g.returns.some((r) => r.id === ret.id)) : null);
-    $("retAccountPanel").hidden = !mine;
-    if (!mine) return;
-    const posted = mine.returns.filter(Returns.isPosted);
-    const add = (list, of) => Validation.round2(list.reduce((n, x) => n + of(x), 0));
-    const stats = [
-      [t("ret.stat.purchased"), add(mine.invoices.filter((i) => !Validation.isCancelled(i)), (i) => i.total)],
-      [t("ret.stat.returned"), add(posted, (r) => r.total)],
-      [t("ret.stat.cash"), add(posted, (r) => Returns.settledBy(r, "cash"))],
-      [t("ret.stat.applied"), add(mine.invoices, (i) => Validation.creditedTotal(i))],
-      [t("ret.stat.credit"), mine.credit],
-    ];
-    const moves = Returns.movements(mine.returns);
-    draw("retAccount", [I18n.language(), currencyUnit(), stats, moves.length], () =>
-      `<div class="totals ret-stats">${stats.map(([label, value]) => `<div><span>${esc(label)}</span><span>${esc(money(value))}</span></div>`).join("")}</div>` +
-      (moves.length ? `<ul class="ret-moves">${moves.slice().reverse().map((m) => `<li><span class="muted small">${esc(formatDateTime(m.at))}</span><span>${esc(t("ret.move." + m.type, { ref: m.ref, invoice: m.invoiceNumber || "" }))}</span><span class="num">${m.amount > 0 ? "+" : "−"}${esc(money(Math.abs(m.amount)))}</span></li>`).join("")}</ul>` : ""));
-  }
-
-  function renderList() {
-    const query = normalizeSearchText($("retListSearch").value);
-    const list = [...state.returns].reverse().filter((r) => !query || normalizeSearchText([r.returnNumber, r.customer.name, r.customer.phone, ...r.items.map((i) => i.invoiceNumber || "")].join(" ")).includes(query)).slice(0, 50);
-    draw("retList", [I18n.language(), currencyUnit(), viewing, list.map((r) => [r.id, r.status, Returns.available(r)])], () => (list.length
-      ? "<ul>" + list.map((r) => `<li class="${r.id === viewing ? "selected" : ""}"><div><strong>${esc(r.returnNumber)}</strong> ${esc(customerLabel(r.customer.name))}` +
-        `<div class="muted small">${esc(formatDateTime(r.date))} · ${esc(money(r.total, r.currency))} · ${esc(t("ret.status." + r.status))}${Returns.available(r) > 0 ? " · " + esc(t("ret.creditLeft", { amount: money(Returns.available(r), r.currency) })) : ""}</div></div>` +
-        `<button type="button" class="btn small" data-ret-view="${esc(r.id)}">${esc(t("ret.view"))}</button>` +
-        (r.id === viewing && Returns.isPosted(r) ? `<div class="ret-cancel"><input type="text" id="retCancelReason" maxlength="200" placeholder="${esc(t("ret.cancelReason"))}" aria-label="${esc(t("ret.cancelReason"))}"><button type="button" class="btn small danger" data-ret-cancel="${esc(r.id)}">${esc(t("ret.cancel"))}</button></div>` : "") + "</li>").join("") + "</ul>"
-      : `<p class="muted">${esc(t("ret.noReturns"))}</p>`));
+    $("retAccountPanel").hidden = !group;
+    if (!group) return;
+    const sums = Returns.account(group, state.debtTransfers);
+    draw("retAccount", [I18n.language(), currencyUnit(), sums, group.name], () =>
+      `${DocumentsUI.statsHtml(sums)}<button type="button" class="btn small" data-ret-history="${esc(group.name)}">${esc(t("ret.fullHistory"))}</button>`);
   }
 
   // The Stock form shows the returns that moved the stock of the product being edited.
@@ -422,7 +479,6 @@ const ReturnsUI = (() => {
     renderLines(plan);
     renderSettlement(plan);
     renderAccount(group);
-    renderList();
   }
 
   function update() {
@@ -431,6 +487,7 @@ const ReturnsUI = (() => {
   }
 
   function render() {
+    renderStockHistory();
     $("modeReturn").disabled = Boolean(state.invoiceEdit);
     if (!on || state.view !== "sell") return;
     const products = state.products.map(productOption);
@@ -453,7 +510,7 @@ const ReturnsUI = (() => {
       const hit = (name) => e.target.closest(`[data-ret-${name}]`);
       if (hit("pick")) pick(hit("pick").dataset.retPick);
       else if (hit("add")) addFromInvoice(hit("add").dataset.retAdd, hit("add").dataset.key);
-      else if (hit("remove")) { current().lines = current().lines.filter((l) => l.lineId !== hit("remove").dataset.retRemove); viewing = null; update(); }
+      else if (hit("remove")) { current().lines = current().lines.filter((l) => l.lineId !== hit("remove").dataset.retRemove); update(); }
       else if (hit("auto")) {
         const d = current();
         d.allocations = {};
@@ -464,8 +521,7 @@ const ReturnsUI = (() => {
         }
         delete shapes.retTargets;
         update();
-      } else if (hit("view")) { viewing = viewing === hit("view").dataset.retView ? null : hit("view").dataset.retView; update(); }
-      else if (hit("cancel")) cancel(hit("cancel").dataset.retCancel);
+      } else if (hit("history")) showInvoicesFor(hit("history").dataset.retHistory);
     });
     $("retBody").addEventListener("input", (e) => {
       const row = e.target.closest("tr[data-line]");
@@ -473,29 +529,40 @@ const ReturnsUI = (() => {
       const field = e.target.dataset.field;
       if (!line || !field) return;
       line[field] = field === "restock" ? e.target.value === "1" : e.target.value;
-      viewing = null;
+
       update();
     });
-    $("retCash").addEventListener("input", () => { current().cash = $("retCash").value; viewing = null; update(); });
+    $("retCash").addEventListener("input", () => { current().cash = $("retCash").value; update(); });
     $("retTargets").addEventListener("input", (e) => {
       const id = e.target.dataset.retAlloc;
       if (!id) return;
       current().allocations[id] = e.target.value;
-      viewing = null;
+
       update();
     });
-    $("retAllCash").addEventListener("click", () => {
-      const d = current();
-      d.allocations = {};
-      const plan = Returns.plan(state, d);
-      d.cash = String(Math.min(plan.total, plan.cashLimit));
-      $("retCash").value = d.cash;
-      delete shapes.retTargets;
-      update();
+    document.querySelectorAll('input[name="retMethod"]').forEach((el) => el.addEventListener("change", () => { current().method = el.value; update(); }));
+    $("returnBox").addEventListener("click", (e) => {
+      const cancelButton = e.target.closest("[data-ret-cancel]");
+      if (cancelButton) { cancel(cancelButton.dataset.retCancel); return; }
+      const button = e.target.closest("[data-settle]");
+      const ret = saved();
+      if (!button || !ret) return;
+      if (button.dataset.settle === "cash") {
+        const amount = $("returnCash").value.trim();
+        if (!(Number(amount) > 0)) { showError("returnBoxError", t("ret.err.amount")); return; }
+        if (confirm(t("ret.confirmRefund", { amount: money(Number(amount), ret.currency) }))) settle({ op: uid(), cash: amount });
+      } else {
+        settle({ op: uid(), allocations: { [$("returnInvoice").value]: $("returnAmount").value } });
+      }
     });
-    $("retNote").addEventListener("input", () => { current().note = $("retNote").value; viewing = null; update(); });
+    $("returnBox").addEventListener("change", (e) => {
+      if (e.target.id !== "returnInvoice") return;
+      const option = e.target.selectedOptions[0];
+      $("returnInvoiceFacts").textContent = option.dataset.facts;
+      $("returnAmount").value = String(Math.min(Returns.available(saved()), Number(option.dataset.remaining)));
+    });
+    $("retNote").addEventListener("input", () => { current().note = $("retNote").value; update(); });
     $("retSearch").addEventListener("input", () => renderHistory(groupNow()));
-    $("retListSearch").addEventListener("input", renderList);
     $("retManualName").addEventListener("input", () => {
       const product = manualProduct();
       if (product) $("retManualUnit").value = Calc.defaultSellingUnit(product);
@@ -504,8 +571,8 @@ const ReturnsUI = (() => {
     $("retClear").addEventListener("click", () => { clearDraft(); update(); });
     $("retSave").addEventListener("click", () => save(false));
     $("retSavePrint").addEventListener("click", () => save(true));
-    $("printBtn").addEventListener("click", (e) => { if (on) { e.stopImmediatePropagation(); print(); } });
+    $("printBtn").addEventListener("click", (e) => { if (showing()) { e.stopImmediatePropagation(); print(); } });
   }
 
-  return { active, enter, leave, render, renderStockHistory, preview, print, printPieces, bind, save, cancel, pick, addFromInvoice, pieces, getDraft: current, clearDraft, view: (id) => { viewing = id; update(); } };
+  return { active, showing, enter, leave, view, printSaved, render, renderStockHistory, preview, showSaved, print, printPieces, bind, save, settle, cancel, pick, addFromInvoice, pieces, getDraft: current, clearDraft };
 })();

@@ -40,7 +40,7 @@ test("a return is its own record: original price, stock back once, the invoice u
   const before = plain(inv);
   await w.api.updateProduct(w.tile.id, { ...w.tile, stock: 90, sellingPrice: 2600, sellingPrices: [{ unit: "box", price: 2600 }] });
   const ret = await must(w, draft([line(w, inv, 3)], { cash: "6000" }));
-  assert.equal(ret.returnNumber, "RET-000001");
+  assert.equal(ret.returnNumber, "INV-000002");
   assert.equal(ret.total, 6000, "the price it was sold at, not today's 2,600");
   assert.equal(stockOf(w.api, w.tile.id), 93);
   assert.deepEqual(plain(invoiceById(w.api, inv.id)), before);
@@ -330,7 +330,7 @@ test("backup and restore keep returns and credit; a file whose credit does not a
   await other.restore(parsed.data);
   const back = await other.loadAll();
   assert.deepEqual(plain(back.returns), plain(data.returns));
-  assert.equal(back.returnCounter, 1);
+  assert.equal(back.counter, 3);
   const broken = JSON.parse(file.text);
   broken.data.invoices[1].credits[0].amount = 4000;
   assert.ok(V.parseBackup(JSON.stringify(broken)).error);

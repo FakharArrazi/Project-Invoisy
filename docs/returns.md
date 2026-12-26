@@ -1,13 +1,22 @@
 # Returns (Bon de retour), refunds and customer credit
 
 ## Model
-- A return is its own record (IndexedDB store `returns`, database version 7), numbered `RET-000001`.
+- A return is its own record (IndexedDB store `returns`, database version 8), so no sales figure can count it.
+- It takes its number from the invoice sequence (`INV-000032`) and is listed, opened and printed from the Invoices page.
 - Its value is used up by settlements kept on it: `cash` (money out) or `invoice` (credit on an invoice). The rest is the
   customer's credit. No balance is stored; it is always derived.
 - An invoice that received credit lists it in `credits[]`. It lowers the balance but is never counted as money received.
 - The invoice's lines, prices, total and payments are never changed by a return.
 - One IndexedDB transaction saves the return, the stock, the invoice credits and the counter, or nothing.
 - A saved return is never edited or deleted. It is cancelled (dated reversals) and made again.
+- The customer chooses how to be settled: cash, invoices, or keep the credit. What is kept can be refunded or applied
+  later from the return itself.
+
+## RET numbers (before version 8)
+- The database upgrade gives each `RET-` return the next free invoice number, oldest first, and keeps the old one in
+  `legacyNumber` (shown in the list, searchable, printed as "Former reference"). Stock and money are not touched.
+- A backup holding `RET-` numbers is converted the same way when restored.
+- An older release of the app can't open the upgraded database.
 
 ## Scenarios
 | # | Situation | Behaviour |
@@ -26,7 +35,7 @@
 | 23 | Entered twice | Same draft saves once. A look-alike within 10 minutes asks first. |
 | 24 | Correct or cancel | Cancel: stock, credit and cash are reversed. Refused if the goods were sold again. |
 | 25 | Crash during saving | The transaction is all or nothing. |
-| 26 | Edit after settlement | Returns can't be edited. |
+| 26 | Edit after settlement | Returns can't be edited. Only further settlement or cancellation is added. |
 | 27 | Credit on a later purchase | "Return credit" on the sale, or "Use return credit" on a saved invoice. |
 | 28 | Invoice later edited or deleted | Credit above the new amount goes back to the customer's credit. Deleting restores it. |
 

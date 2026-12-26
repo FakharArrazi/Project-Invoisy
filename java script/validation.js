@@ -1506,7 +1506,7 @@
 
     // The counter never goes backwards: if it is lower than an invoice already issued, it is raised.
     const stored = Math.max(0, Math.floor(toNumber(raw.invoiceCounter)));
-    const highest = highestInvoiceNumber(invoices);
+    const highest = Math.max(highestInvoiceNumber(invoices), globalThis.Returns.highestNumber(returns));
     if (highest > stored) warnings.push(t("warn.counterRaised"));
     return {
       problems,
@@ -1531,7 +1531,7 @@
         // Payroll: only present when there are any, so data without workers keeps its exact shape.
         ...(workers.length ? { workers } : {}),
         ...(workerTransactions.length ? { workerTransactions } : {}),
-        ...(returns.length ? { returns, returnCounter: Math.max(Math.floor(toNumber(raw.returnCounter)), globalThis.Returns.highestNumber(returns)) } : {}),
+        ...(returns.length ? { returns } : {}),
         // The purchase reference counter never goes backwards either.
         purchaseCounter: Math.max(Math.max(0, Math.floor(toNumber(raw.purchaseCounter))), P.highestReference(purchases)),
       },
@@ -1626,7 +1626,7 @@
         ...((snapshot.advanceAllocations || []).length ? { advanceAllocations: snapshot.advanceAllocations } : {}),
         ...((snapshot.workers || []).length ? { workers: snapshot.workers } : {}),
         ...((snapshot.workerTransactions || []).length ? { workerTransactions: snapshot.workerTransactions } : {}),
-        ...((snapshot.returns || []).length ? { returns: snapshot.returns, returnCounter: snapshot.returnCounter || 0 } : {}),
+        ...((snapshot.returns || []).length ? { returns: snapshot.returns } : {}),
         purchaseCounter: snapshot.purchaseCounter || 0,
       },
     };
@@ -1683,7 +1683,7 @@
         purchaseCounter: raw.data.purchaseCounter, debtTransfers: raw.data.debtTransfers,
         supplierDeposits: raw.data.supplierDeposits, advanceAllocations: raw.data.advanceAllocations,
         workers: raw.data.workers, workerTransactions: raw.data.workerTransactions,
-        returns: raw.data.returns, returnCounter: raw.data.returnCounter,
+        returns: raw.data.returns,
       };
       format = "backup";
       exportedAt = isDate(raw.exportedAt) ? raw.exportedAt : "";

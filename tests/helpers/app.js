@@ -91,7 +91,7 @@ function loadApp(options) {
     ...(opts.globals || {}),   // extra browser features a test wants to provide, such as showSaveFilePicker
   };
   vm.createContext(context);
-  for (const file of ["i18n.js", "lang/en.js", "lang/fr.js", "lang/ar.js", "calc.js", "purchases.js", "workers.js", "validation.js", "product-form.js", "debt.js", "returns.js", "analytics.js", "database.js", "autobackup.js", "purchases-ui.js", "workers-ui.js", "dashboard.js", "returns-ui.js", "script.js"]) {
+  for (const file of ["i18n.js", "lang/en.js", "lang/fr.js", "lang/ar.js", "calc.js", "purchases.js", "workers.js", "validation.js", "product-form.js", "debt.js", "returns.js", "analytics.js", "database.js", "autobackup.js", "purchases-ui.js", "workers-ui.js", "dashboard.js", "returns-ui.js", "documents-ui.js", "script.js"]) {
     const source = fs.readFileSync(path.join(__dirname, "..", "..", "java script", file), "utf8");
     vm.runInContext(source, context, { filename: file });
   }

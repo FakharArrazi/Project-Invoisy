@@ -113,7 +113,7 @@ test("the page still works in a browser: the bridge is optional and index.html l
 test("the database is untouched: same name and version, and no second database or SQLite anywhere", () => {
   const db = read("java script", "database.js");
   assert.match(db, /const DB_NAME = "invoisy";/);
-  assert.match(db, /const DB_VERSION = 7;/);
+  assert.match(db, /const DB_VERSION = 8;/);
   for (const dir of ["electron", "java script"]) {
     for (const f of fs.readdirSync(path.join(ROOT, dir))) {
       if (!f.endsWith(".js")) continue;

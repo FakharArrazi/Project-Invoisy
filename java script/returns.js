@@ -9,8 +9,12 @@
    Loaded after validation.js and before database.js.
 
    The accounting model
-     - A return is its own record (store "returns"). The invoice it refers to keeps
-       its lines, prices, total and payments exactly as sold.
+     - A return is its own record (store "returns"), so no sales figure can ever
+       count it. The invoice it refers to keeps its lines, prices, total and
+       payments exactly as sold.
+     - A return is numbered from the SAME sequence as the invoices (INV-000032).
+       Returns made before that carried RET-000001; unifyNumbers() gives them a
+       number from the shared sequence and keeps the old one as legacyNumber.
      - The value of a return is money owed to the customer. It is used up by
        "settlements" kept on the return: cash handed back ("cash") or credit applied
        to an invoice ("invoice"). What is left is the customer's credit. No balance
@@ -31,9 +35,11 @@
   const EPS = 0.005;
   const QEPS = 1e-6;
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
-  const formatNumber = (n) => "RET-" + String(n).padStart(6, "0");
-  const sequence = (number) => parseInt(String(number).replace(/\D/g, ""), 10) || 0;
-  const highestNumber = (returns) => (returns || []).reduce((m, r) => Math.max(m, sequence(r.returnNumber)), 0);
+  const sequence = V.invoiceSequence;
+  const isLegacy = (ret) => /^RET-/.test(ret.returnNumber);
+  // Highest number of the shared sequence used by a return (the old RET numbers were a sequence of their own).
+  const highestNumber = (returns) => (returns || []).reduce((m, r) => (isLegacy(r) ? m : Math.max(m, sequence(r.returnNumber))), 0);
+  const nextNumber = (data) => V.formatInvoiceNumber(Math.max(data.counter || 0, V.highestInvoiceNumber(data.invoices || []), highestNumber(data.returns)) + 1);
   const isPosted = (r) => Boolean(r) && r.status === "posted";
   const byDate = (a, b) => String(a.date).localeCompare(String(b.date)) || String(a.returnNumber).localeCompare(String(b.returnNumber));
 
@@ -211,33 +217,156 @@
     return r.status === "confirmed" ? r.group : null;
   }
 
-  // Cash actually held for this customer's purchases, less what returns already handed back.
-  function cashReceived(invoices, returns) {
+  // How much can still be handed back in cash: what is actually held for these purchases, less what returns already gave
+  // back. Goods added by hand (no purchase on record) are the explained exception and count as received.
+  function cashLimit(invoices, returns, extraManual) {
+    const posted = returns.filter(isPosted);
     const held = sum(invoices, (i) => V.paidTotal(i) - V.refundedTotal(i));
-    return Math.max(0, money2(held - sum(returns.filter(isPosted), (r) => settledBy(r, "cash"))));
+    const manual = sum(posted, (r) => sum(r.items.filter((i) => i.source === "manual"), (i) => i.value)) + num(extraManual);
+    return Math.max(0, money2(held + manual - sum(posted, (r) => settledBy(r, "cash"))));
   }
 
-  // Every credit movement of one customer, oldest first. amount > 0 adds to what the business owes them.
-  function movements(returns) {
+  // The invoices and returns that belong together with some goods: the customer's, plus everything against those invoices
+  // (so a walk-in's earlier refund is not forgotten).
+  function relatedTo(data, group, sourceIds) {
+    const invoices = new Map((group ? group.invoices : []).concat(data.invoices.filter((i) => sourceIds.has(i.id))).map((i) => [i.id, i]));
+    const returns = new Set((group ? group.returns : []).concat((data.returns || []).filter((r) => r.items.some((i) => sourceIds.has(i.invoiceId)))));
+    return { invoices: [...invoices.values()], returns: [...returns] };
+  }
+
+  const openInvoices = (invoices, transfers) => invoices.map((invoice) => ({ invoice, remaining: remainingOf(invoice, transfers) }))
+    .filter((x) => x.remaining > EPS).sort((a, b) => V.invoiceSequence(a.invoice.invoiceNumber) - V.invoiceSequence(b.invoice.invoiceNumber));
+
+  // Everything needed to settle a SAVED return later: what is left on it, which invoices can take it, how much in cash.
+  function settlementOptions(data, ret) {
+    const group = directory(data.invoices, data.returns, data.debtTransfers).find((g) => g.returns.some((r) => r.id === ret.id)) || null;
+    const sourceIds = new Set(ret.items.map((i) => i.invoiceId).filter(Boolean));
+    const { invoices, returns } = relatedTo(data, group, sourceIds);
+    const left = available(ret);
+    return {
+      group, available: left, targets: left > 0 ? openInvoices(invoices, data.debtTransfers) : [],
+      cashLimit: Math.min(left, cashLimit(invoices, returns.includes(ret) ? returns : returns.concat(ret))),
+    };
+  }
+
+  // Settles (part of) what is left on a saved return: cash handed back and/or credit on the customer's invoices.
+  // `op` identifies the click, so the same request can never be recorded twice.
+  function settle(d, returnId, { op, cash, allocations }, now) {
+    const ret = (d.returns || []).find((r) => r.id === returnId);
+    if (!ret) return { error: t("ret.err.gone") };
+    if (!isPosted(ret)) return { error: t("ret.err.isCancelled") };
+    if (ret.settlements.some((s) => s.id.startsWith(op + ":"))) return { skip: true, record: ret };
+    const options = settlementOptions(d, ret);
+    const money = typed(cash);
+    if (money === null) return { error: t("ret.err.amount") };
+    const list = [];
+    for (const [invoiceId, raw] of Object.entries(allocations || {})) {
+      const amount = typed(raw);
+      if (amount === 0) continue;
+      if (amount === null) return { error: t("ret.err.amount") };
+      const target = options.targets.find((x) => x.invoice.id === invoiceId);
+      if (!target) return { error: t("ret.err.targetGone") };
+      if (amount > target.remaining + EPS) return { error: t("ret.err.overInvoice", { number: target.invoice.invoiceNumber }) };
+      list.push({ invoice: target.invoice, amount });
+    }
+    const all = money2(money + sum(list, (a) => a.amount));
+    if (!(all > 0)) return { error: t("ret.err.nothingToSettle") };
+    if (all > options.available + EPS) return { error: t("ret.err.noCredit") };
+    if (money > options.cashLimit + EPS) return { error: t("ret.err.cashLimit", { max: moneyText(options.cashLimit) }) };
+    const at = now || new Date().toISOString();
+    if (money > 0) ret.settlements.push({ id: op + ":cash", type: "cash", amount: money, at });
+    for (const a of list) addCredit(ret, a.invoice, a.amount, at, op + ":" + a.invoice.id);
+    return { record: ret };
+  }
+
+  // A typed amount: empty = 0, anything that is not an amount of 0 or more = null.
+  function typed(raw) {
+    const text = String(raw == null ? "" : raw).trim();
+    const n = text === "" ? 0 : Number(text);
+    return Number.isFinite(n) && n >= 0 ? money2(n) : null;
+  }
+
+  // How a return's value was used, from what is in force now: "cash", "invoice", "mixed", "credit" (nothing used yet).
+  function methodOf(ret) {
+    const cash = settledBy(ret, "cash") > 0;
+    const invoice = settledBy(ret, "invoice") > 0;
+    return cash && invoice ? "mixed" : cash ? "cash" : invoice ? "invoice" : "credit";
+  }
+
+  const stateOf = (ret) => (!isPosted(ret) ? "cancelled" : available(ret) > 0 ? "open" : "settled");
+
+  /* ---------- One customer's account and history ---------- */
+
+  function account(group, transfers) {
+    const posted = group.returns.filter(isPosted);
+    return {
+      purchases: sum(group.invoices.filter((i) => !V.isCancelled(i)), (i) => V.amountDue(i) - V.carriedTotal(i)),
+      returned: sum(posted, (r) => r.total),
+      received: sum(group.invoices, V.paidTotal),
+      refunded: money2(sum(group.invoices, V.refundedTotal) + sum(posted, (r) => settledBy(r, "cash"))),
+      applied: sum(group.invoices, V.creditedTotal),
+      credit: sum(group.returns, available),
+      debt: sum(group.invoices, (i) => remainingOf(i, transfers)),
+    };
+  }
+
+  // Every transaction with one customer, oldest first. `number` is the document it happened on, `ref` the other one.
+  function history(group, data) {
     const out = [];
-    for (const ret of returns) {
-      const ref = ret.returnNumber;
-      out.push({ at: ret.date, type: "return", ref, amount: ret.total });
+    const add = (at, type, number, amount, more) => out.push({ at, type, number, amount, ...more });
+    for (const inv of group.invoices) {
+      const of = { invoiceId: inv.id };
+      add(inv.date, "invoice", inv.invoiceNumber, money2(V.amountDue(inv) - V.carriedTotal(inv)), { ...of, status: V.paymentDetail(inv, data.debtTransfers || []).cls });
+      for (const p of inv.payments || []) add(p.timestamp, "payment", inv.invoiceNumber, p.amount, of);
+      for (const r of inv.refunds || []) add(r.timestamp, "refund", inv.invoiceNumber, r.amount, of);
+      if (V.isCancelled(inv)) add(inv.cancellation.at, "invoiceCancelled", inv.invoiceNumber, num(inv.total), of);
+    }
+    const mine = new Map(group.invoices.map((i) => [i.id, i]));
+    for (const move of data.debtTransfers || []) {
+      const from = mine.get(move.sourceInvoiceId);
+      const to = mine.get(move.targetInvoiceId);
+      if (from && to) add(move.createdAt, "carried", from.invoiceNumber, move.amount, { invoiceId: from.id, ref: to.invoiceNumber });
+    }
+    for (const entry of V.rollbackLogOf(data.settings || {})) {
+      if (V.customerKeys(entry.customer).some((k) => group.keys.includes(k))) add(entry.at, "deleted", entry.invoiceNumber, num(entry.refund));
+    }
+    for (const ret of group.returns) {
+      const of = { returnId: ret.id };
+      add(ret.date, "return", ret.returnNumber, ret.total, { ...of, status: stateOf(ret) });
       for (const s of ret.settlements) {
-        out.push({ at: s.at, type: s.type, ref, invoiceNumber: s.invoiceNumber, amount: -s.amount });
-        for (const r of s.reversals || []) out.push({ at: r.at, type: s.type + "Back", ref, invoiceNumber: s.invoiceNumber, amount: r.amount });
+        const on = s.type === "invoice" ? { number: s.invoiceNumber, more: { ...of, invoiceId: s.invoiceId, ref: ret.returnNumber } } : { number: ret.returnNumber, more: of };
+        add(s.at, s.type === "invoice" ? "credit" : "cash", on.number, s.amount, on.more);
+        for (const r of s.reversals || []) add(r.at, s.type === "invoice" ? "creditBack" : "cashBack", on.number, r.amount, on.more);
       }
-      if (ret.cancellation) out.push({ at: ret.cancellation.at, type: "cancelled", ref, amount: -ret.total });
+      if (ret.cancellation) add(ret.cancellation.at, "returnCancelled", ret.returnNumber, ret.total, of);
     }
     return out.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  }
+
+  // Gives the returns made with RET numbers a number from the shared sequence, oldest first, keeping the old number.
+  // Changes `data` ({ returns, invoices }) in place; nothing else about them (no stock, no money) is touched, and running
+  // it again finds nothing to do. Returns what changed and the new counter.
+  function unifyNumbers(data, counter) {
+    let next = Math.max(counter || 0, V.highestInvoiceNumber(data.invoices || []), highestNumber(data.returns));
+    const returns = (data.returns || []).filter(isLegacy).sort((a, b) => String(a.date).localeCompare(String(b.date)) || sequence(a.returnNumber) - sequence(b.returnNumber));
+    const invoices = new Set();
+    for (const ret of returns) {
+      ret.legacyNumber = ret.returnNumber;
+      ret.returnNumber = V.formatInvoiceNumber(++next);
+      for (const inv of data.invoices || []) {
+        if (!V.creditsOf(inv).some((c) => c.returnId === ret.id)) continue;
+        inv.credits = inv.credits.map((c) => (c.returnId === ret.id ? { ...c, returnNumber: ret.returnNumber } : c));
+        invoices.add(inv);
+      }
+    }
+    return { returns, invoices: [...invoices], counter: next };
   }
 
   /* ---------- Using and releasing credit (on a data draft) ---------- */
 
   const remainingOf = (inv, transfers) => V.paymentDetail(inv, transfers || []).remaining;
 
-  function addCredit(ret, inv, amount, at) {
-    const id = uid();
+  function addCredit(ret, inv, amount, at, id = uid()) {
     ret.settlements.push({ id, type: "invoice", amount, at, invoiceId: inv.id, invoiceNumber: inv.invoiceNumber });
     inv.credits = [...(inv.credits || []), { id, returnId: ret.id, returnNumber: ret.returnNumber, amount, timestamp: at }];
   }
@@ -379,31 +508,33 @@
     const group = confirmedGroup(data, draft.customer, draft.identity);
     const sourceIds = new Set(draft.lines.filter((l) => l.source !== "manual").map((l) => l.invoiceId));
     const sources = data.invoices.filter((i) => sourceIds.has(i.id));
-    const theirs = new Map((group ? group.invoices : []).concat(sources).map((i) => [i.id, i]));
     // All the goods must have been bought by the person the return is for. Walk-in invoices have no name to check,
     // so only one of them can be returned at a time (unless the person is identified as a known customer).
-    const typed = V.customerKeys(draft.customer);
+    const named = V.customerKeys(draft.customer);
     const mine = new Set(group ? group.invoices.map((i) => i.id) : []);
     const foreign = sources.some((i) => {
       const keys = V.customerKeys(i.customer);
-      return keys.length ? !mine.has(i.id) && !keys.some((k) => typed.includes(k)) : sources.length > 1;
+      return keys.length ? !mine.has(i.id) && !keys.some((k) => named.includes(k)) : sources.length > 1;
     });
     if (foreign) errors.push(t("ret.err.mixedCustomers"));
     const manual = items.filter((i) => i.source === "manual");
     if (manual.length && !String(draft.note || "").trim()) errors.push(t("ret.err.explain"));
 
-    const targets = [...theirs.values()].map((invoice) => ({ invoice, remaining: remainingOf(invoice, data.debtTransfers) }))
-      .filter((x) => x.remaining > EPS).sort((a, b) => V.invoiceSequence(a.invoice.invoiceNumber) - V.invoiceSequence(b.invoice.invoiceNumber));
-    const read = (raw) => {
-      const text = String(raw == null ? "" : raw).trim();
-      const n = text === "" ? 0 : Number(text);
-      return Number.isFinite(n) && n >= 0 ? money2(n) : null;
-    };
-    const cash = read(draft.cash);
+    const related = relatedTo(data, group, sourceIds);
+    const targets = openInvoices(related.invoices, data.debtTransfers);
+    const limit = cashLimit(related.invoices, related.returns, sum(manual, (i) => i.value));
+    // How the value is to be settled. The screen always asks ("" = not chosen yet); with no method at all the typed cash
+    // and allocations are taken as they are.
+    const method = draft.method;
+    if (method === "" && items.length) errors.push(t("ret.err.method"));
+    const keep = method === "" || method === "credit";
+    let cash = keep ? 0 : typed(draft.cash);
+    if (method === "cash" && String(draft.cash == null ? "" : draft.cash).trim() === "") cash = Math.min(total, limit);
+    if (method === "cash" && items.length && cash === 0) errors.push(t("ret.err.noCash"));
     if (cash === null) errors.push(t("ret.err.amount"));
     const allocations = [];
-    for (const [invoiceId, raw] of Object.entries(draft.allocations || {})) {
-      const amount = read(raw);
+    for (const [invoiceId, raw] of Object.entries(keep || method === "cash" ? {} : draft.allocations || {})) {
+      const amount = typed(raw);
       if (amount === 0) continue;
       const target = targets.find((x) => x.invoice.id === invoiceId);
       if (amount === null) errors.push(t("ret.err.amount"));
@@ -411,19 +542,17 @@
       else if (amount > target.remaining + EPS) errors.push(t("ret.err.overInvoice", { number: target.invoice.invoiceNumber }));
       else allocations.push({ invoiceId, invoiceNumber: target.invoice.invoiceNumber, amount });
     }
+    if (method === "invoice" && items.length && !allocations.length) errors.push(t("ret.err.chooseInvoice"));
     const applied = sum(allocations, (a) => a.amount);
     const credit = money2(total - (cash || 0) - applied);
     if (credit < -EPS) errors.push(t("ret.err.overSettled"));
-    // Cash can only go back out of money that came in. Goods with no purchase on record are the explained exception.
-    // Cash already handed back: on this customer's returns, and on any return against the same invoices (made without a name).
-    const earlier = new Set((group ? group.returns : []).concat((data.returns || []).filter((r) => r.items.some((i) => sourceIds.has(i.invoiceId)))));
-    const cashLimit = money2(cashReceived([...theirs.values()], [...earlier]) + sum(manual, (i) => i.value));
-    if (cash > cashLimit + EPS) errors.push(t("ret.err.cashLimit", { max: moneyText(cashLimit) }));
+    // Cash can only go back out of money that came in.
+    if (cash > limit + EPS) errors.push(t("ret.err.cashLimit", { max: moneyText(limit) }));
     const owes = sum(targets, (x) => x.remaining);
     if (cash > 0 && owes - applied > EPS) warnings.push(t("ret.warn.stillOwes", { amount: moneyText(money2(owes - applied)) }));
     if (credit > EPS && !V.customerKeys(draft.customer).length) errors.push(t("ret.err.creditNeedsName"));
     if (total <= 0 && items.length) errors.push(t("ret.err.zero"));
-    return { items, rows, total, cash: cash || 0, allocations, applied, credit: Math.max(0, credit), cashLimit, targets, group, errors, warnings };
+    return { items, rows, total, cash: cash || 0, allocations, applied, credit: Math.max(0, credit), cashLimit: limit, targets, group, errors, warnings };
   }
 
   const moneyText = (n) => (typeof globalThis.money === "function" ? globalThis.money(n) : String(n));
@@ -448,9 +577,9 @@
       name: String(draft.customer.name || "").trim(), phone: String(draft.customer.phone || "").trim(), address: String(draft.customer.address || "").trim(),
     };
     if (p.group && p.group.ids[0]) customer.id = p.group.ids[0];
-    const number = Math.max(d.returnCounter || 0, highestNumber(d.returns)) + 1;
+    const number = nextNumber(d);
     const record = {
-      id: draft.id, returnNumber: formatNumber(number), date: at, status: "posted", customer, items: p.items, total: p.total, settlements: [],
+      id: draft.id, returnNumber: number, date: at, status: "posted", customer, items: p.items, total: p.total, settlements: [],
       note: String(draft.note || "").trim(), ...(options && options.extra ? options.extra : {}),
     };
     if (p.cash > 0) record.settlements.push({ id: uid(), type: "cash", amount: p.cash, at });
@@ -461,7 +590,7 @@
       product.stock = clean(num(product.stock) + item.stockRestored);
     }
     d.returns.push(record);
-    d.returnCounter = number;
+    d.counter = sequence(number);
     return { record };
   }
 
@@ -514,7 +643,7 @@
   const isAmount = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
 
   function recordProblem(r) {
-    if (!r || typeof r !== "object" || !r.id || !/^RET-\d+$/.test(r.returnNumber) || !isDate(r.date)) return true;
+    if (!r || typeof r !== "object" || !r.id || !/^(INV|RET)-\d+$/.test(r.returnNumber) || !isDate(r.date)) return true;
     if (!["posted", "cancelled"].includes(r.status) || !r.customer || typeof r.customer !== "object") return true;
     if (!Array.isArray(r.items) || !r.items.length || !Array.isArray(r.settlements) || !isAmount(r.total)) return true;
     if (r.items.some((i) => !i || !(i.qty > 0) || !(i.soldQty > 0) || !isAmount(i.value) || !isAmount(i.stockRestored) || (i.source === "invoice" && (!i.invoiceId || !i.key)))) return true;
@@ -538,9 +667,10 @@
     const seen = new Set();
     const applied = new Map();   // settlement id -> { settlement, ret }
     const back = new Map();      // invoice id | key -> quantity returned
+    const numbers = new Set((invoices || []).map((i) => i.invoiceNumber));   // one sequence: a number is used once
     for (const r of returns || []) {
       if (recordProblem(r)) { out.push(t("ret.problem.record", { number: (r && r.returnNumber) || "?" })); continue; }
-      if (seen.has(r.id) || seen.has(r.returnNumber)) out.push(t("ret.problem.record", { number: r.returnNumber }));
+      if (seen.has(r.id) || seen.has(r.returnNumber) || numbers.has(r.returnNumber)) out.push(t("ret.problem.record", { number: r.returnNumber }));
       seen.add(r.id).add(r.returnNumber);
       for (const s of r.settlements) {
         if (s.type !== "invoice") continue;
@@ -578,7 +708,7 @@
 
   // A saved return is a fixed record. Later it can only be cancelled and gain settlements and reversals.
   function historyProblem(stored, next) {
-    const fixed = ["returnNumber", "date", "customer", "items", "total", "note"].every((k) => V.sameValue(stored[k], next[k]));
+    const fixed = ["returnNumber", "legacyNumber", "date", "customer", "items", "total", "note"].every((k) => V.sameValue(stored[k], next[k]));
     const grows = (a, b) => (b || []).length >= (a || []).length && (a || []).every((x, i) => V.sameValue(x, b[i]));
     const settled = next.settlements.length >= stored.settlements.length && stored.settlements.every((s, i) => {
       const n = next.settlements[i];
@@ -589,8 +719,8 @@
   }
 
   globalThis.Returns = {
-    formatNumber, highestNumber, isPosted, available, settledBy, stockTaken, lineKey, lineNets, invoiceGoods, returnedFrom,
-    returnable, postedFor, valueFor, returnUnits, piecesPerBox, directory, confirmedGroup, cashReceived, movements,
+    highestNumber, nextNumber, unifyNumbers, isLegacy, settle, settlementOptions, account, history, methodOf, stateOf, isPosted, available, settledBy, stockTaken, lineKey, lineNets, invoiceGoods, returnedFrom,
+    returnable, postedFor, valueFor, returnUnits, piecesPerBox, directory, confirmedGroup, cashLimit,
     applyCredit, releaseCredit, plan, apply, cancel, lookalike, stockMovements, recordProblem, problems, historyProblem,
   };
 })();

@@ -813,7 +813,7 @@ test("upgrade 2 -> 3: every product, invoice, payment, setting, counter and back
   const db = newDb({ indexedDB: factory, name: "legacy" });
   await db.initDatabase();
   const upgraded = await rawRows(factory, "legacy");
-  assert.equal(upgraded.version, 7, "opening a version 2 database runs the version 3 (purchases), 4 (debt ledger), 5 (supplier deposits) 6 (workers) and 7 (returns) upgrades");
+  assert.equal(upgraded.version, 8, "opening a version 2 database runs the version 3 (purchases), 4 (debt ledger), 5 (supplier deposits) 6 (workers) and 7 (returns) upgrades");
   assert.deepEqual(upgraded.stores, ["advanceAllocations", "attachments", "counters", "debtTransfers", "invoices", "meta", "products", "purchases", "returns", "settings", "supplierDeposits", "supplierPayments", "suppliers", "workerTransactions", "workers"]);
   for (const store of ["products", "invoices", "settings", "counters", "meta"]) {
     assert.deepEqual(upgraded[store], oldRows[store], `${store} rows are byte for byte the same after the upgrade`);

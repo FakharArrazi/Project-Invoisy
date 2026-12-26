@@ -15,11 +15,10 @@
 .return-pane input[type="search"], .return-pane textarea { width: 100%; }
 .ret-history { max-height: 340px; overflow-y: auto; margin-top: 10px; }
 .ret-invoice h3 { font-size: 14px; margin: 10px 0 4px; }
-.ret-history ul, .ret-list ul, .ret-moves, .ret-stock ul { list-style: none; margin: 0; padding: 0; }
-.ret-history li, .ret-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
-.ret-history li > div, .ret-list li > div:first-child { flex: 1 1 220px; min-width: 0; }
-.ret-list li.selected { background: var(--accent-tint); padding-inline: 8px; }
-.ret-list .ret-cancel { display: flex; gap: 8px; flex: 1 1 100%; }
+.ret-history ul, .ret-stock ul { list-style: none; margin: 0; padding: 0; }
+.ret-history li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.ret-history li > div { flex: 1 1 220px; min-width: 0; }
+.ret-cancel { display: flex; gap: 8px; margin-top: 10px; }
 .ret-cancel input { flex: 1; min-width: 0; }
 
 .ret-manual { margin-top: 12px; }
@@ -32,21 +31,16 @@
 .ret-table .ret-qty { grid-template-columns: 80px minmax(80px, 1fr); }
 .ret-table select, .ret-table input { max-width: 100%; }
 .totals.ret-settle { max-width: 440px; }
-.ret-cash-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .ret-targets .pay-input label { flex: 1; font-weight: 400; }
 .ret-targets .btn { margin-top: 6px; }
 .ret-sub { margin: 10px 0 0; font-weight: 600; }
 .ret-note { display: block; margin-top: 14px; }
 .totals .ret-use { display: inline-flex; gap: 6px; align-items: center; }
 
-.ret-stats { margin: 0 0 12px; max-width: 360px; }
-.ret-moves li { display: grid; grid-template-columns: 130px 1fr auto; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--border); }
 .ret-stock { margin-top: 12px; }
 .ret-stock h3 { font-size: 14px; }
 
 @media (max-width: 640px) {
-  .ret-moves li { grid-template-columns: 1fr auto; }
-  .ret-moves li > :first-child { grid-column: 1 / -1; }
   /* The returned products stack: a table of five columns does not fit a phone. */
   .ret-table thead { display: none; }
   .ret-table, .ret-table tbody, .ret-table tr, .ret-table td { display: block; width: 100%; }
@@ -61,3 +55,47 @@
 /* The unpaid invoices stack one per row inside the totals column (whose direct children are otherwise label / value rows). */
 .totals > div.ret-targets { display: block; padding: 0; }
 .ret-targets .pay-input { display: flex; justify-content: space-between; }
+
+/* Choosing how the value is settled. */
+.totals > fieldset.ret-method, .ret-method { border: 0; padding: 0; margin: 10px 0 6px; display: flex; flex-wrap: wrap; gap: 8px; }
+.ret-method legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
+.ret-method label { display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 8px 12px; border: 1px solid var(--border-strong); border-radius: 8px; cursor: pointer; }
+.ret-method label:has(input:checked) { border-color: var(--accent); background: var(--accent-tint); font-weight: 600; }
+.totals > div.ret-cash-box { display: block; padding: 0; }
+.ret-cash-box .pay-input { display: flex; justify-content: space-between; }
+.ret-facts { display: block; }
+
+/* A saved return in the preview column. */
+.ret-inline { display: flex; gap: 8px; }
+.ret-inline input { flex: 1; min-width: 0; }
+.ret-settle-now { margin-top: 10px; }
+.return-box select { width: 100%; margin-bottom: 4px; }
+
+/* Invoices page: return rows, and one customer's account and history. */
+.doc-tag { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 11px; font-weight: 600; white-space: nowrap; background: var(--accent-tint); color: var(--accent-dark); }
+.doc-tag.return { background: #fdf1e2; color: #7a3d00; }
+.doc-tag.payment { background: #e5f4ea; color: #175c2e; }
+.doc-tag.refund, .doc-tag.cash { background: #fbe9e9; color: #8e1f1f; }
+.doc-tag.credit { background: #f0eafa; color: #4b2a86; }
+.doc-tag.carried, .doc-tag.cashBack, .doc-tag.creditBack, .doc-tag.returnCancelled, .doc-tag.invoiceCancelled, .doc-tag.deleted { background: #ececef; color: #444; }
+.invoice-table tr.return-row > td:first-child { box-shadow: inset 3px 0 0 #9a4d00; }
+.customer-history { margin: 0 0 16px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.customer-history h2 { font-size: 16px; margin: 0 0 8px; }
+.doc-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+.doc-stats { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0 0 10px; }
+.doc-stats dt { font-size: 12px; color: var(--muted); }
+.doc-stats dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.doc-history { max-height: 360px; overflow: auto; }
+.doc-link { border: 0; background: none; padding: 0; font: inherit; color: var(--accent); text-decoration: underline; cursor: pointer; }
+.ret-method input[type="radio"] { width: auto; min-height: 0; margin: 0; flex: none; }
+.return-box .totals { max-width: none; margin: 0; }
+.doc-link, .doc-history td:nth-child(2) { white-space: nowrap; }
+
+/* Phone: each entry of a customer's history is stacked, so the amount is never off screen. */
+@media (max-width: 640px) {
+  .doc-history thead { display: none; }
+  .doc-history table, .doc-history tbody { display: block; width: 100%; }
+  .doc-history tr { display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .doc-history .table td { display: block; border: 0; padding: 0; text-align: start; }
+  .doc-history .table td.num, .doc-history .table td:nth-child(3), .doc-history .table td:nth-child(5) { text-align: end; }
+}
