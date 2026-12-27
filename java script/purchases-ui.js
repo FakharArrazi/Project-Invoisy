@@ -151,7 +151,7 @@
   // One compact icon button of the Suppliers table. The tooltip says what it does, the aria-label says what and to whom.
   function iconButton(action, icon, id, labelKey, tipKey, name, extraClass) {
     const label = t("sup.rowAria", { action: t(labelKey), name });
-    return `<button type="button" class="icon-btn${extraClass ? " " + extraClass : ""}" data-act="${action}" data-id="${esc(id)}" title="${esc(t(tipKey))}" aria-label="${esc(label)}">${icon}</button>`;
+    return `<button type="button" class="icon-btn${extraClass ? " " + extraClass : ""}" data-act="${action}" data-id="${esc(id)}" title="${esc(t(tipKey))}" aria-label="${esc(label)}" data-label="${esc(t(labelKey))}">${icon}</button>`;
   }
 
   // The two standing toggles of a supplier: only one can be on, and pressing the one that is on clears it.

@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="css/dashboard.css">
   <link rel="stylesheet" href="css/rtl.css">
   <link rel="stylesheet" href="css/invoice-compact.css">
+  <link rel="stylesheet" href="css/ui.css">
   <style id="paperStyle"></style>
   <script id="noNativeSubmit">
     // Safety net: every form here is handled by JavaScript, so a form must never navigate. If a script error or a
@@ -35,6 +36,10 @@
       <svg viewBox="0 0 24 24"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8l-5-5z"/><path d="M14 3v5h5M8 13h8M8 17h6"/></svg>
     </span>
     <span class="brand-name">Invoisy</span>
+  </button>
+  <button type="button" class="btn primary new-sale no-print" id="newSale">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+    <span data-i18n="saleDone.new">New Sale</span>
   </button>
   <button type="button" class="backup-reminder no-print" id="backupReminder" title="Invoisy can not check where the backup file is kept. Click to export a backup now." data-i18n-title="backup.reminderTitle" hidden></button>
   <span class="account" role="img" aria-label="Account (coming soon)" title="Account (coming soon)" data-i18n-aria-label="account.soon" data-i18n-title="account.soon">
@@ -57,13 +62,13 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.7 12.4a1 1 0 0 0 1 .8h8.9a1 1 0 0 0 1-.8L20 7H6"/></svg>
       <span data-i18n="nav.sell">Sell</span>
     </button>
-    <button type="button" class="nav-btn" data-view="stock">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>
-      <span data-i18n="nav.stock">Stock</span>
-    </button>
     <button type="button" class="nav-btn" data-view="invoices">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8l-5-5z"/><path d="M14 3v5h5M8 13h8M8 17h6"/></svg>
       <span data-i18n="nav.invoices">Invoices</span>
+    </button>
+    <button type="button" class="nav-btn" data-view="stock">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>
+      <span data-i18n="nav.stock">Stock</span>
     </button>
     <button type="button" class="nav-btn" data-view="purchases">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l9-4 9 4v10l-9 4-9-4V7z"/><path d="M3 7l9 4 9-4M12 11v10"/><path d="M16 14l-2 2 2 2"/></svg>
@@ -920,5 +925,6 @@
 <script src="java script/returns-ui.js"></script>
 <script src="java script/documents-ui.js"></script>
 <script src="java script/script.js"></script>
+<script src="java script/ui.js"></script>
 </body>
 </html>

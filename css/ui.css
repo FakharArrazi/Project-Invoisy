@@ -1,0 +1,213 @@
+/* One set of sizes and states for the whole app, loaded last so every page follows it.
+   Screen only: the printed documents (css/style.css, invoice-compact.css) are not touched. */
+
+@media screen {
+  :root {
+    --control-h: 36px;
+    --control-sm: 28px;   /* row actions, the size the Suppliers icons always had */
+    --radius: 6px;
+    --radius-lg: 8px;
+    --good: #1b6e3c;
+    --warn: #8a5a00;
+  }
+  @media (pointer: coarse) { :root { --control-h: 42px; --control-sm: 36px; } }
+
+  /* ---------- Buttons ---------- */
+  .btn,
+  .stock-add-btn, .seller-form .btn, .custom-add .btn, .sell-add .add-row .btn, .invoice-selects .btn, .invoice-list .empty .btn,
+  .stock-form-actions .btn, .confirm-dialog .actions .btn, .sale-table td.sale-remove .btn, .pay-box .btn {
+    min-height: var(--control-h); height: auto; padding: 0 14px; font-size: 14px; border-radius: var(--radius);
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; text-align: center; line-height: 1.25;
+  }
+  .btn.small, .stock-table .row-actions .btn { min-height: var(--control-sm); padding: 0 10px; font-size: 13px; }
+  .stock-form-actions .btn, .confirm-dialog .actions .btn { min-width: 108px; }
+  .btn { transition: background-color .12s, border-color .12s, color .12s; }
+  .btn:active:not(:disabled) { transform: translateY(1px); }
+  /* One look for destructive actions: quiet until pointed at. The confirming button of a question stays filled. */
+  .btn.danger:not(.danger-solid) { color: var(--danger); border-color: #e3b4b1; background: var(--panel); }
+  .btn.danger:not(.danger-solid):hover:not(:disabled) { color: var(--danger); background: #fdecea; border-color: var(--danger); }
+
+  /* Row actions: square icon buttons. The words stay inside for screen readers. */
+  .row-actions { gap: 4px; }
+  .btn.act, .stock-table .row-actions .btn.act, .invoice-table .row-actions .btn.act, .sale-table td.sale-remove .btn.act {
+    flex: none; width: var(--control-sm); min-width: 0; min-height: var(--control-sm); height: var(--control-sm); padding: 0;
+  }
+  .btn.act:not(.danger) { color: var(--muted); border-color: var(--border); }
+  .btn.act:not(.danger):hover:not(:disabled) { color: var(--accent-dark); background: var(--accent-tint); border-color: var(--accent); }
+  .act-icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .act-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .btn.act { position: relative; }
+  /* Delete stands a little apart from the everyday actions. */
+  .row-actions .btn.act.danger { margin-inline-start: 6px; }
+  .ui-tip { position: absolute; z-index: 60; max-width: 240px; padding: 4px 8px; font-size: 12px; line-height: 1.35; color: #fff; background: #1b1f24; border-radius: 4px; pointer-events: none; }
+
+  /* ---------- Fields ---------- */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select,
+  .stock-search input, .sell-search input, .stock-sort select, .invoice-selects select, .list-filters select, .list-filters input,
+  .sell-add .add-row input, .sell-add .add-row select, .seller-form input, .stock-form-panel input, .stock-form-panel select,
+  .sale-table input:not([type="checkbox"]), .sale-table select {
+    height: var(--control-h); min-height: var(--control-h); border-radius: var(--radius); padding-block: 0;
+  }
+  textarea { font: inherit; border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 7px 9px; }
+  input:not([type="checkbox"]):not([type="radio"]):focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
+  input:disabled, select:disabled { background: #f4f5f7; color: var(--muted); }
+  input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
+
+  /* ---------- Page rhythm ---------- */
+  main { padding: 16px; }
+  .app[data-view="stock"] main, .app[data-view="invoices"] main, .app[data-view="purchases"] main, .app[data-view="suppliers"] main,
+  .app[data-view="workers"] main, .app[data-view="sell"] main, .app[data-view="dashboard"] main, .app[data-view="settings"] main { padding-top: 0; }
+  .app[data-view="sell"] .preview-panel { padding-top: 14px; }
+  .stock-header, .sell-header { margin: 14px 0 12px; min-height: var(--control-h); flex-wrap: wrap; gap: 8px 12px; }
+  .stock-title, .sell-title { font-size: 19px; }
+  .panel { border-radius: var(--radius-lg); margin-bottom: 12px; }
+  .stat-strip { gap: 8px; margin-bottom: 12px; }
+  .stat { border-radius: var(--radius-lg); padding: 8px 12px; }
+  .sell-add, .sell-sale, .stock-form-panel, .return-pane .panel { padding: 14px 16px; }
+  .sell-add h2, .sell-sale h2, .stock-form-panel h2, .return-pane h2 { font-size: 15px; margin-bottom: 10px; }
+  .sell-add .sell-add-head { margin-bottom: 10px; }
+  .sell-add .add-row { margin-top: 10px; padding-top: 10px; }
+  .sell-add .selected { min-height: var(--control-h); }
+  .stock-toolbar { margin-bottom: 10px; gap: 8px 12px; }
+  .sale-fields { gap: 10px; margin-top: 12px; }
+  .field { margin-bottom: 8px; }
+  .totals { margin-top: 12px; }
+  .stock-form-actions { margin: 8px -16px -14px; padding: 10px 16px; }
+  .empty { padding: 22px 12px; }
+
+  /* ---------- Tables ---------- */
+  .stock-table th, .stock-table td { padding: 8px 10px; }
+  .stock-table .col-index { width: 40px; }
+  .stock-table td.actions-cell { padding-inline: 4px 6px; }
+  .stock-table .icon-actions { gap: 4px 6px; }
+  .stock-table thead th { letter-spacing: 0.02em; font-size: 11px; }
+  .sell-sale .sale-table thead th { padding: 8px 10px; }
+  .sell-sale .sale-table td { padding: 8px 10px; }
+  .table tbody tr:hover > td { background-color: #f7f9fb; }
+  .stock-table tr.standing-good:hover > td { background-color: var(--good-bg); }
+  .stock-table tr.standing-attention:hover > td { background-color: var(--attention-bg); }
+  .invoice-table { min-width: 0; }
+  .invoice-table .invoice-customer { min-width: 120px; }
+  .invoice-table .invoice-total, .invoice-table .invoice-total .muted { min-width: 0; }
+  .invoice-table .invoice-total .muted { max-width: 180px; margin-inline-start: auto; }
+  .invoice-table .invoice-actions { width: 1%; white-space: nowrap; }
+  .invoice-table .row-actions { flex-wrap: nowrap; max-width: none; }
+
+  /* Status: the word always says it; the tint helps the eye find it. */
+  .badge { line-height: 1.5; }
+  .badge.paid, .badge.dl-received, .badge.st-confirmed, .badge.prepaid { background: #eef7f1; }
+  .badge.partial, .badge.low, .badge.dl-partial, .badge.owes { background: #fdf5e3; }
+  .badge.unpaid, .badge.out { background: #fdecea; }
+
+  /* ---------- Dialogs ---------- */
+  dialog { border-radius: 10px; max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); overflow: auto; }
+  dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
+  .confirm-dialog { padding: 18px; }
+  .confirm-dialog .actions { margin-top: 16px; }
+
+  /* ---------- Top bar: New Sale is always one click away ---------- */
+  .new-sale { margin-inline: 4px auto; flex: none; font-weight: 600; white-space: nowrap; }
+  .new-sale svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+  .topbar .new-sale { min-height: 34px; }
+  .nav-btn[aria-current="page"] { box-shadow: inset 3px 0 0 var(--accent); }
+  html[dir="rtl"] .nav-btn[aria-current="page"] { box-shadow: inset -3px 0 0 var(--accent); }
+
+  /* ---------- Lists as cards, when the table would not fit ---------- */
+  .table.stack { display: block; width: 100%; min-width: 0; border-collapse: separate; }
+  .table.stack thead { display: none; }
+  .table.stack tbody { display: block; }
+  .table.stack tbody tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(140px, 45%), 1fr)); gap: 6px 12px; padding: 10px 12px; margin-bottom: 8px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--panel); }
+  .table.stack tbody td { display: block; position: static; width: auto; min-width: 0; max-width: none; padding: 0; border: 0; background: none; box-shadow: none; text-align: start; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+  .table.stack tbody tr:not([data-card]) td { grid-column: 1 / -1; }
+  .table.stack tbody tr.empty-row { border-style: dashed; text-align: center; }
+  .table.stack tbody tr.empty-row td { text-align: center; }
+  .table.stack tr[data-card] td[data-label]:not([data-label=""]):not([data-part="actions"]):not([data-part="title"])::before { content: attr(data-label); display: block; font-size: 11px; font-weight: 400; color: var(--muted); text-transform: none; letter-spacing: 0; }
+  .table.stack tr[data-card] td[data-part="title"] { grid-column: 1 / -1; order: -1; font-size: 15px; font-weight: 600; white-space: normal; }
+  .table.stack tr[data-card] td[data-part="index"], .table.stack tr[data-card] td[data-part="blank"] { display: none; }
+  .table.stack tr[data-card] td[data-part="actions"] { grid-column: 1 / -1; order: 9; padding-top: 6px; border-top: 1px solid var(--border); }
+  .table.stack tr[data-card] td.num { font-variant-numeric: tabular-nums; }
+  .table.stack .row-actions, .table.stack .icon-actions { justify-content: flex-start; flex-wrap: wrap; max-width: none; margin: 0; }
+  .table.stack .invoice-total .muted { margin: 0; max-width: none; }
+  /* A document card: number and type, then who, then the figures. */
+  .table.stack tr[data-card] td.invoice-customer { grid-column: 1 / -1; order: -1; }
+  .table.stack tr[data-card] td.invoice-customer::before { display: none; }
+  .table.stack td.invoice-no { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+  .table.stack tr.return-row { border-inline-start: 3px solid #9a4d00; }
+  .table.stack tr.standing-good { background: var(--good-bg); }
+  .table.stack tr.standing-attention { background: var(--attention-bg); }
+  .table.stack tr.invoice-cancelled td { color: var(--muted); }
+}
+
+/* ---------- Tablets ---------- */
+@media screen and (max-width: 900px) {
+  .preview-panel { padding: 14px; }
+}
+
+/* ---------- Phones ---------- */
+@media screen and (max-width: 640px) {
+  :root { --control-h: 42px; --control-sm: 38px; }
+  main { padding: 10px; }
+  .app { align-content: start; }
+  .topbar { padding: 0 10px; gap: 8px; }
+  .brand { flex: none; margin-left: -4px; padding-inline: 4px; }
+  .brand-name { display: none; }
+  .topbar .backup-reminder { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+  .topbar .new-sale { min-height: 36px; padding: 0 12px; }
+
+  /* Every page is in view at once, four to a row, with its name. */
+  .sidebar { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 4px 6px; }
+  .nav-btn { flex-direction: column; justify-content: center; gap: 1px; min-height: 44px; padding: 3px 2px; font-size: 11px; min-width: 0; }
+  .nav-btn span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nav-btn svg { width: 19px; height: 19px; }
+  .nav-btn[aria-current="page"], html[dir="rtl"] .nav-btn[aria-current="page"] { box-shadow: inset 0 -2px 0 var(--accent); }
+
+  .page-actions { width: 100%; justify-content: flex-start; }
+  .stock-add-btn { margin-inline-start: auto; }
+  .sell-add, .sell-sale, .stock-form-panel, .return-pane .panel, .panel { padding: 12px; }
+  .stock-form-actions { margin: 8px -12px -12px; padding: 10px 12px; }
+  .list-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+  .list-filters select, .list-filters input[type="date"] { width: 100%; min-width: 0; }
+  .invoice-selects select { flex: 1 1 130px; }
+  .custom-add-hint { flex: 1 1 100%; }
+  .custom-add { justify-content: flex-start; }
+  .profile-head .actions { justify-content: flex-start; }
+
+  /* On a phone the row buttons write their words: there is no pointer to hover with. */
+  .btn.act, .stock-table .row-actions .btn.act, .invoice-table .row-actions .btn.act, .sale-table td.sale-remove .btn.act { width: auto; padding: 0 10px; }
+  .act-label { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
+  .row-actions { flex-wrap: wrap; }
+  .row-actions .btn.act { flex: 1 0 auto; }
+  .row-actions .btn.act.danger { margin-inline-start: 0; }
+  /* The Suppliers buttons write their words too. */
+  .table.stack .icon-actions, .table.stack .icon-group { flex-wrap: wrap; gap: 4px; min-width: 0; max-width: 100%; }
+  .table.stack .icon-btn:not(.standing) { width: auto; flex: 1 0 auto; gap: 5px; padding: 0 9px; font: inherit; font-size: 12px; }
+}
+
+@media print { .ui-tip, .new-sale { display: none !important; } }
+
+/* In a card the row's mark is on the card's edge, not repeated on its first cell. */
+@media screen {
+  .table.stack tbody tr[data-card] > td:first-child { box-shadow: none; background: none; }
+}
+@media screen and (max-width: 640px) {
+  #view-settings .logo-setting { flex-wrap: wrap; }
+  #view-settings .logo-setting .btn { white-space: nowrap; }
+}
+
+/* Cards on a tablet have room side by side: the buttons join the figures, the customer joins the number. */
+@media screen and (min-width: 641px) {
+  .table.stack tbody tr[data-card] { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); align-items: start; }
+  .table.stack tr[data-card] td[data-part="actions"] { grid-column: span 2; padding-top: 0; border-top: 0; align-self: end; }
+  .table.stack tr[data-card] td.invoice-customer { grid-column: 2 / -1; }
+  .table.stack tr[data-card] td.invoice-no { grid-column: 1; order: -2; }
+}
+
+/* Touch screens of any size have no hover for a tooltip: the row buttons write their words there too. A table that
+   no longer fits because of it becomes cards, like any other. */
+@media screen and (hover: none) {
+  .btn.act, .stock-table .row-actions .btn.act, .invoice-table .row-actions .btn.act, .sale-table td.sale-remove .btn.act { width: auto; padding: 0 10px; }
+  .act-label { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
+  .table.stack .row-actions, .table.stack .icon-actions, .table.stack .icon-group { flex-wrap: wrap; }
+  .table.stack .icon-btn:not(.standing) { width: auto; gap: 5px; padding: 0 9px; font: inherit; font-size: 12px; }
+  .table.stack tbody tr[data-card] td[data-part="actions"] { grid-column: 1 / -1; }
+}
