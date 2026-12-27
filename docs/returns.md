@@ -8,7 +8,7 @@
 - An invoice that received credit lists it in `credits[]`. It lowers the balance but is never counted as money received.
 - The invoice's lines, prices, total and payments are never changed by a return.
 - One IndexedDB transaction saves the return, the stock, the invoice credits and the counter, or nothing.
-- A saved return is never edited or deleted. It is cancelled (dated reversals) and made again.
+- A saved return is never edited. It is cancelled (dated reversals, stays listed) or deleted (see below).
 - The customer chooses how to be settled: cash, invoices, or keep the credit. What is kept can be refunded or applied
   later from the return itself.
 
@@ -51,3 +51,11 @@
 - The app has no user accounts, so an exceptional return is controlled by the required explanation, not by a permission.
 - Customers with the same name and no phone are treated as one person, as elsewhere in the app.
 - Dashboard sales stay gross. Cash refunds count as money refunded.
+
+## Deleting a return
+Invoices → the red trash button of the return's row asks in the same dialog as for an invoice. Deleting:
+- takes the restocked goods out of stock again (refused if they were sold since);
+- removes its credit from any invoice, which is owed again;
+- removes its cash refund from the books (the dialog says so);
+- removes the return and leaves one entry in `settings.rollbackLog`; its number is not reused.
+The original invoice keeps its lines, total and payments.

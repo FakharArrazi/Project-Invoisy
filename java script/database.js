@@ -44,8 +44,9 @@
 
    Added in version 7 (customer returns; see returns.js)
      returns            one record per Bon de retour, with what was done with its value (cash, credit on invoices)
-                        key: id   index: returnNumber (unique). Never deleted: a return is cancelled. Customer credit
-                        is not stored anywhere else; it is worked out from these records.
+                        key: id   index: returnNumber (unique). Removed only by deleting it, together with its entry
+                        in settings.rollbackLog. Customer credit is not stored anywhere else; it is worked out from
+                        these records.
 
    Changed in version 8: returns are numbered from the invoice counter. The ones saved with RET numbers get the next free
    invoice numbers in the upgrade itself (see Returns.unifyNumbers); the old number stays on the record as legacyNumber.
@@ -707,10 +708,15 @@
         if (why) throw invalid([`Invoice "${inv.invoiceNumber}" ${why}.`]);
       }
 
-      // A return is never deleted or rewritten (it is cancelled), so what was given back to a customer can always be traced.
+      // A return is never rewritten, and is removed only together with the record of its deletion (settings.rollbackLog),
+      // so what was given back to a customer can always be traced.
       const returnChanges = changes.returns || {};
       const returnStore = tx.objectStore(RETURNS);
-      if ((returnChanges.remove || []).length) throw invalid([t("ret.problem.noDelete")]);
+      for (const id of returnChanges.remove || []) {
+        const logged = V.rollbackLogOf(changes.settings).some((e) => e.document === "return" && e.invoiceId === id);
+        if (!logged) throw invalid([t("ret.problem.noDelete")]);
+        returnStore.delete(id);
+      }
       for (const r of returnChanges.put || []) {
         const stored = await req(returnStore.get(r.id));
         if (stored && R().historyProblem(stored, r)) throw invalid([t("ret.problem.record", { number: r.returnNumber })]);
@@ -761,10 +767,11 @@
 
       // Returns against the invoices as they will be: credit on both sides, never more returned than sold.
       for (const r of returnChanges.put || []) returnStore.put(r);
-      if ((returnChanges.put || []).length || (invoiceChanges.put || []).length || (invoiceChanges.remove || []).length) {
+      const removed = (returnChanges.remove || []).length;
+      if (removed || (returnChanges.put || []).length || (invoiceChanges.put || []).length || (invoiceChanges.remove || []).length) {
         const allReturns = await req(returnStore.getAll());
         const hasCredit = (invoiceChanges.put || []).some((inv) => V.creditsOf(inv).length);
-        if (allReturns.length || hasCredit) {
+        if (allReturns.length || hasCredit || removed) {
           const problems = R().problems(await req(invoices.getAll()), allReturns);
           if (problems.length) throw invalid(problems);
         }

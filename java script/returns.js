@@ -21,8 +21,10 @@
        is stored anywhere: it is always  total - settlements (net of reversals).
      - Credit applied to an invoice is also written on that invoice (inv.credits[]),
        so its balance follows. It is never a payment: no cash moved.
-     - Nothing is ever erased. A correction cancels the return (stock and money are
-       reversed with their own dated records) and a new one is made.
+     - A saved return is never rewritten. It is either cancelled (stock and money are
+       reversed with their own dated records, and it stays in the list) or deleted
+       from the Invoices page, as an invoice is: removed with everything it did, leaving
+       one entry in settings.rollbackLog, saved in the same transaction.
    ========================================================================== */
 
 (function () {
@@ -328,7 +330,9 @@
       if (from && to) add(move.createdAt, "carried", from.invoiceNumber, move.amount, { invoiceId: from.id, ref: to.invoiceNumber });
     }
     for (const entry of V.rollbackLogOf(data.settings || {})) {
-      if (V.customerKeys(entry.customer).some((k) => group.keys.includes(k))) add(entry.at, "deleted", entry.invoiceNumber, num(entry.refund));
+      if (!V.customerKeys(entry.customer).some((k) => group.keys.includes(k))) continue;
+      const wasReturn = entry.document === "return";
+      add(entry.at, wasReturn ? "returnDeleted" : "deleted", entry.invoiceNumber, num(wasReturn ? entry.total : entry.refund));
     }
     for (const ret of group.returns) {
       const of = { returnId: ret.id };
@@ -624,6 +628,72 @@
     return { record: ret };
   }
 
+  /* ---------- Deleting a return ---------- */
+
+  // What deleting a return undoes, worked out WITHOUT changing anything, as deleting an invoice does: the goods it put
+  // back leave stock again, the credit it gave comes off the invoices (they are owed again) and the cash refund recorded
+  // on it leaves the books. A cancelled return has already undone all of that. The original invoices are never touched
+  // beyond the credit. { gone } when it no longer exists, { error }, or the plan.
+  function planDelete(d, returnId) {
+    const ret = (d.returns || []).find((r) => r.id === returnId);
+    if (!ret) return { gone: true };
+    const stockChanges = new Map();
+    const stock = [];
+    const notRestored = [];
+    if (isPosted(ret)) {
+      for (const item of ret.items) {
+        if (!(item.stockRestored > 0)) continue;
+        const e = stock.find((s) => s.productId === item.productId);
+        if (e) e.qty = clean(e.qty + item.stockRestored);
+        else stock.push({ productId: item.productId, name: [item.name, item.tileSize].filter(Boolean).join(" "), unit: item.stockUnit, qty: item.stockRestored });
+      }
+      for (const s of [...stock]) {
+        const product = findProduct(d, s.productId);
+        if (!product) { notRestored.push(s.name); stock.splice(stock.indexOf(s), 1); continue; }   // deleted since: no stock left to correct
+        if (s.unit && Calc.isUnit(product.stockUnit) && s.unit !== product.stockUnit) return { error: t("ret.err.stockUnit", { name: s.name }) };
+        if (!Calc.hasEnoughStock(num(product.stock), s.qty)) return { error: t("ret.err.cancelStock", { name: s.name }) };
+        stockChanges.set(s.productId, Math.max(0, clean(num(product.stock) - s.qty)));
+      }
+    }
+    const cash = money2(settledBy(ret, "cash"));
+    const credits = [];
+    for (const inv of d.invoices) {
+      const amount = sum(V.creditsOf(inv).filter((c) => c.returnId === ret.id), netOf);
+      if (amount > 0) credits.push({ invoiceId: inv.id, invoiceNumber: inv.invoiceNumber, amount });
+    }
+    const originals = [...new Set(ret.items.map((i) => i.invoiceNumber).filter(Boolean))];
+    return { ret, stockChanges, stock, notRestored, cash, credits, unused: available(ret), originals };
+  }
+
+  // What the person agreed to; a deletion is refused when this changed while the question was open.
+  const deleteSignature = (plan) => JSON.stringify([plan.cash, plan.credits, plan.stock, plan.unused]);
+
+  // Deletes on the data copy `d` (for commit): record removed, stock, invoice credits and the log entry, all together.
+  function remove(d, returnId, options) {
+    const plan = planDelete(d, returnId);
+    if (plan.gone) return { skip: true, gone: true };
+    if (plan.error) return { error: plan.error };
+    const { ret } = plan;
+    if (options && options.confirmed !== undefined && options.confirmed !== deleteSignature(plan)) return { error: t("ret.delete.changed", { number: ret.returnNumber }) };
+    for (const [productId, stock] of plan.stockChanges) findProduct(d, productId).stock = stock;
+    for (const inv of d.invoices) {
+      if (V.creditsOf(inv).some((c) => c.returnId === ret.id)) inv.credits = inv.credits.filter((c) => c.returnId !== ret.id);
+    }
+    d.returns = d.returns.filter((r) => r.id !== ret.id);
+    // The same record a deleted invoice leaves. `refund` (cash still to hand back) is 0: a return owes the shop nothing.
+    d.settings.rollbackLog = [...V.rollbackLogOf(d.settings), {
+      id: uid(), at: new Date().toISOString(), reason: "delete", document: "return",
+      invoiceId: ret.id, invoiceNumber: ret.returnNumber, invoiceDate: ret.date,
+      customer: { name: ret.customer.name || "", phone: ret.customer.phone || "" },
+      ...(ret.currency ? { currency: ret.currency } : {}),
+      total: ret.total, paid: 0, alreadyRefunded: 0, refund: 0, cashRemoved: plan.cash, payments: [],
+      items: ret.items.map((i) => ({ name: [i.name, i.tileSize].filter(Boolean).join(" "), qty: i.qty, unit: i.unit })),
+      stock: plan.stock,
+      ...(plan.notRestored.length ? { notRestored: plan.notRestored } : {}),
+    }];
+    return { deleted: true, record: ret, notRestored: plan.notRestored };
+  }
+
   // Returned goods that moved stock, for one product: the stock-in (and reversal) history.
   function stockMovements(returns, productId) {
     const out = [];
@@ -721,6 +791,6 @@
   globalThis.Returns = {
     highestNumber, nextNumber, unifyNumbers, isLegacy, settle, settlementOptions, account, history, methodOf, stateOf, isPosted, available, settledBy, stockTaken, lineKey, lineNets, invoiceGoods, returnedFrom,
     returnable, postedFor, valueFor, returnUnits, piecesPerBox, directory, confirmedGroup, cashLimit,
-    applyCredit, releaseCredit, plan, apply, cancel, lookalike, stockMovements, recordProblem, problems, historyProblem,
+    applyCredit, releaseCredit, plan, apply, cancel, planDelete, deleteSignature, remove, lookalike, stockMovements, recordProblem, problems, historyProblem,
   };
 })();

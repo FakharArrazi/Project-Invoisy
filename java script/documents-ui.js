@@ -68,7 +68,7 @@ const DocumentsUI = (() => {
     const left = Returns.available(ret);
     const originals = originalsOf(ret);
     const note = (text) => `<div class="muted small">${esc(text)}</div>`;
-    const action = (key, label, extra = "") => `<button type="button" class="btn small" data-action="${key}"${extra} aria-label="${esc(t("invoices.actionAria", { action: label, number: ret.returnNumber }))}">${esc(label)}</button>`;
+    const action = (key, label, extra = "", cls = "") => `<button type="button" class="btn small${cls}" data-action="${key}"${extra} aria-label="${esc(t("invoices.actionAria", { action: label, number: ret.returnNumber }))}">${esc(label)}</button>`;
     return `<tr data-id="${esc(ret.id)}" class="return-row${posted ? "" : " invoice-cancelled"}">` +
       `<td class="invoice-no">${esc(ret.returnNumber)}<div><span class="doc-tag return">${esc(t("ret.title"))}</span></div>${ret.legacyNumber ? note(ret.legacyNumber) : ""}</td>` +
       `<td class="invoice-date">${esc(formatDate(ret.date))}</td>` +
@@ -81,6 +81,7 @@ const DocumentsUI = (() => {
       action("view-return", t("invoices.view")) +
       action("settle-return", t("ret.settleAction"), left > 0 ? "" : " disabled") +
       action("print-return", t("invoices.print")) +
+      action("delete", t("common.delete"), "", " danger") +
       `</div></td></tr>`;
   }
 
@@ -144,6 +145,7 @@ const DocumentsUI = (() => {
     if (action === "view-return") ReturnsUI.view(id);
     else if (action === "settle-return") { ReturnsUI.view(id); const field = $("returnCash"); if (field) field.focus(); }
     else if (action === "print-return") ReturnsUI.printSaved(id);
+    else if (action === "delete" && state.returns.some((r) => r.id === id)) deleteReturn(id);
     else return false;
     return true;
   }

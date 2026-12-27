@@ -2615,17 +2615,26 @@ function answerSaleDone(done, action) {
 let invoiceDeleteAsk = null;   // set while the dialog is open: a second request, click or key press is ignored
 
 function askAboutInvoice(inv, { blocked = false, body, question }) {
+  return askBeforeDelete({
+    title: t(blocked ? "invoice.deleteBlockedTitle" : "invoice.deleteTitle"),
+    // The invoice number comes first, with the customer, the date and the total, so the right invoice can be checked.
+    subject: inv.invoiceNumber,
+    detail: [customerLabel(inv.customer && inv.customer.name), formatDate(inv.date), money(paymentInfo(inv).due, inv.currency)].join(" · "),
+    blocked, body, question,
+  });
+}
+
+// The same dialog for every document of the Invoices page.
+function askBeforeDelete({ title, subject, detail, blocked = false, body, question }) {
   const dialog = $("invoiceDeleteDialog");
   if (typeof dialog.showModal !== "function") {
     if (blocked) { notify(body, "error"); return Promise.resolve(false); }
     return Promise.resolve(confirm(question));
   }
   if (invoiceDeleteAsk) return Promise.resolve(false);
-  const pay = paymentInfo(inv);
-  $("invoiceDeleteTitle").textContent = t(blocked ? "invoice.deleteBlockedTitle" : "invoice.deleteTitle");
-  // The invoice number comes first, with the customer, the date and the total, so the right invoice can be checked.
-  $("invoiceDeleteSubject").textContent = inv.invoiceNumber;
-  $("invoiceDeleteDetail").textContent = [customerLabel(inv.customer && inv.customer.name), formatDate(inv.date), money(pay.due, inv.currency)].join(" · ");
+  $("invoiceDeleteTitle").textContent = title;
+  $("invoiceDeleteSubject").textContent = subject;
+  $("invoiceDeleteDetail").textContent = detail;
   $("invoiceDeleteBody").textContent = body;
   $("invoiceDeleteCancel").textContent = t(blocked ? "common.close" : "common.cancel");
   $("invoiceDeleteConfirm").hidden = blocked;
@@ -2698,6 +2707,40 @@ async function deleteInvoice(id) {
   onDebtDataChanged();
   if (r.gone) { notify(t("invoice.alreadyDeleted", { number: inv.invoiceNumber })); return; }
   notify(rollbackMessage(r));
+}
+
+// Deletes a Bon de retour, as deleteInvoice does an invoice: the same question, one transaction, and a record in the
+// rollback log. What it gave back (stock, credit, cash) is undone; the invoice it came from stays. See Returns.planDelete.
+async function deleteReturn(id) {
+  const plan = Returns.planDelete(state, id);
+  if (plan.gone) return;
+  const ret = plan.ret || state.returns.find((r) => r.id === id);
+  const number = ret.returnNumber;
+  const about = {
+    title: t("ret.delete.title"), subject: number,
+    detail: [customerLabel(ret.customer.name), formatDate(ret.date), money(ret.total, ret.currency)].join(" · "),
+  };
+  if (plan.error) {
+    await askBeforeDelete({ ...about, title: t("ret.delete.blockedTitle"), blocked: true, body: plan.error });
+    return;
+  }
+  const sentences = [
+    plan.stock.length ? t("ret.cancelStock", { list: rollbackStockList(plan) }) : "",
+    plan.notRestored.length ? t("ret.delete.productGone", { names: plan.notRestored.join(", ") }) : "",
+    plan.credits.length ? t("ret.cancelCredit", { list: plan.credits.map((c) => `${c.invoiceNumber} (${money(c.amount, ret.currency)})`).join(", ") }) : "",
+    plan.cash > 0 ? t("ret.delete.cash", { amount: money(plan.cash, ret.currency) }) : "",
+    plan.unused > 0 ? t("ret.delete.credit", { amount: money(plan.unused, ret.currency) }) : "",
+    plan.originals.length ? t("ret.delete.original", { numbers: plan.originals.join(", ") }) : "",
+  ].filter(Boolean);
+  const body = [t("invoice.deleteBody"), ...sentences].join(" ");
+  const question = t("invoice.confirmDelete", { number }) + "\n\n" + sentences.join("\n");
+  if (!(await askBeforeDelete({ ...about, body, question }))) return;   // Cancel / Esc: nothing was touched
+  const r = await commit((d) => Returns.remove(d, id, { confirmed: Returns.deleteSignature(plan) }));
+  if (r.error) { notify(r.error, "error"); return; }
+  if (state.previewReturn === id) state.previewReturn = null;
+  renderAll();
+  onDebtDataChanged();
+  notify(t(r.gone ? "invoice.alreadyDeleted" : "ret.delete.done", { number }));
 }
 
 // Adds a cash payment (current date/time) to a saved invoice. Items and stock are never touched.
@@ -6825,6 +6868,7 @@ if (globalThis.__INVOISY_TEST_EXPORTS__) {
     normalizeTileSize,
     ReturnsUI,
     DocumentsUI,
+    deleteReturn,
     Returns,
     saleCredit,
     payWithCredit,
