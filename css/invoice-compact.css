@@ -86,3 +86,24 @@ html .inv-summary .inv-totals tbody tr { margin: 0 !important; padding-inline: 6
 html .inv-summary .inv-totals tbody tr.grand { grid-column-start: 1; }
 html .inv-summary .inv-totals tbody tr td { padding-inline: 0 !important; text-align: start !important; }
 html .inv-summary .inv-totals { flex: 1 0 100%; }
+
+/* ---------- A tick box before each quantity (printed invoice, delivery note and return note) ---------- */
+
+/* Drawn by the style sheet in the quantity cell of every product row, for ticking by hand on paper: it holds no value. The cell keeps
+   room for it in its start padding, so the boxes line up whatever the quantity says, on the first line of the row (also when the name
+   wraps), and a quantity never runs under its box. The column is only as wide as its widest quantity, which keeps the box next to the
+   figure instead of next to the name. */
+.inv-sheets .inv-table.inv-items th:nth-child(2), .inv-sheets .inv-table.inv-items td.num:nth-child(2) { width: 1%; }
+.inv-sheets .inv-table.inv-items td.num:nth-child(2) { position: relative; padding-inline-start: 4mm; }
+.inv-sheets .inv-table.inv-items td.num:nth-child(2)::before {
+  content: ""; position: absolute; inset-inline-start: 0; box-sizing: border-box; width: 3mm; height: 3mm;
+  margin-block-start: 0.65mm; border: 1px solid #333;
+}
+/* The room for the box comes from the space BETWEEN the columns, not from the product names: they keep their width, so no name wraps
+   sooner than before and no invoice grows by a page. The outer edges of the table are unchanged. */
+.inv-sheets .inv-table.inv-items th, .inv-sheets .inv-table.inv-items td { padding-inline: 2px; }
+.inv-sheets .inv-table.inv-items th:first-child, .inv-sheets .inv-table.inv-items td:first-child { padding-inline: 4px 1px; }
+.inv-sheets .inv-table.inv-items th:last-child, .inv-sheets .inv-table.inv-items td:last-child { padding-inline-end: 4px; }
+/* The return note's long quantity heading does not widen the column (which would push the figures away from their boxes): it takes no
+   width there and reaches over the free side of the product heading instead. */
+.inv-sheets .inv-qty-head { display: flex; justify-content: flex-end; width: 0; margin-inline-start: auto; white-space: nowrap; }

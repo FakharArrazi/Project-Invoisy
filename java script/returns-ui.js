@@ -246,8 +246,8 @@ const ReturnsUI = (() => {
         `<td class="num">${amt(i.originalPrice)} <span class="inv-unit">/ ${esc(unitText(i.soldUnit))}</span></td>` +
         `<td class="num">${amt(i.value)}${discounted ? `<div class="inv-sub">${esc(t("ret.afterDiscount"))}</div>` : ""}</td></tr>`;
     });
-    const thead = `<thead><tr><th>${esc(t("inv.product"))}</th><th class="num">${esc(t("ret.returnedQty"))}</th><th class="num">${esc(t("ret.originalPrice", { currency: cur }))}</th><th class="num">${esc(t("inv.lineTotal", { currency: cur }))}</th></tr></thead>`;
-    const table = (list) => `<table class="inv-table">${thead}<tbody>${list.join("")}</tbody></table>`;
+    const thead = `<thead><tr><th>${esc(t("inv.product"))}</th><th class="num"><span class="inv-qty-head">${esc(t("ret.returnedQty"))}</span></th><th class="num">${esc(t("ret.originalPrice", { currency: cur }))}</th><th class="num">${esc(t("inv.lineTotal", { currency: cur }))}</th></tr></thead>`;
+    const table = (list) => `<table class="inv-table inv-items">${thead}<tbody>${list.join("")}</tbody></table>`;
     // How the value stands now: handed back in cash, applied to invoices, and what is still the customer's credit.
     const inCash = Returns.settledBy(ret, "cash");
     const onInvoices = ret.settlements.filter((s) => s.type === "invoice" && Validation.netAmount(s) > 0);

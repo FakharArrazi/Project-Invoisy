@@ -4419,7 +4419,7 @@ function invoiceParts(inv, docType) {
 
 // The product table holding the given rows; the heading row is part of every piece, so a table that continues on the next page repeats it.
 function invoiceTableHtml(parts, rows) {
-  return `<table class="inv-table">
+  return `<table class="inv-table inv-items">
       ${parts.thead}
       <tbody>${rows.join("")}</tbody>
     </table>`;
