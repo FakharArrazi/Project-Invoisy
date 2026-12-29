@@ -489,7 +489,7 @@ test("edit: printing an edited invoice prints the corrected details under the sa
   assert.equal(ctx.print.calls, 1);
 });
 
-test("edit: invoices that track deliveries keep their quantities and lines (delivery history stays true)", async () => {
+test("edit: invoices that track deliveries can have quantities corrected; an untouched delivery log is kept as it was", async () => {
   const ctx = await boot();
   const a = await addTile(ctx, { stock: 10 });
   const { api } = ctx;
@@ -504,7 +504,7 @@ test("edit: invoices that track deliveries keep their quantities and lines (deli
   assert.equal(V.isTracked(inv), true);
   const sale = openEdit(ctx, inv);
   sale.items[0].qty = 3;
-  assert.match(api.editPlan().error || "", /./, "a quantity that deliveries refer to is locked");
+  assert.equal(api.editPlan().error, undefined, "a delivered invoice can be corrected");
   sale.items[0].qty = 4;
   sale.customer.phone = "0550 1";   // the customer and the price can still be corrected
   typePrice(api, 0, "1000");

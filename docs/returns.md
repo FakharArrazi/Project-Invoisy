@@ -1,5 +1,7 @@
 # Returns (Bon de retour), refunds and customer credit
 
+> **Changed:** the administrator can now correct delivered, returned, cancelled and paid records. See `admin-corrections.md`.
+
 ## Model
 - A return is its own record (IndexedDB store `returns`, database version 8), so no sales figure can count it.
 - It takes its number from the invoice sequence (`INV-000032`) and is listed, opened and printed from the Invoices page.

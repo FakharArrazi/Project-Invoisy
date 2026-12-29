@@ -178,3 +178,11 @@ html[dir="rtl"] .inv-zoom-pages { direction: rtl; }
   .custom-grid { grid-template-columns: 1fr; }
   .custom-dialog .actions .btn { flex: 1 1 0; min-width: 0; }
 }
+
+/* Payments and refunds of an invoice being corrected */
+.edit-money h3 { margin: 12px 0 6px; font-size: .9rem; }
+.sell-sale .totals > div.edit-money:not([hidden]) { display: block; }
+.sell-sale .edit-money-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--border); margin-bottom: 4px; }
+.edit-money-row input { width: 100%; min-width: 0; }
+.edit-money-row button { justify-self: end; grid-column: 2; }
+.edit-money-row input[data-money-field="receivedBy"] + button { grid-column: auto; }

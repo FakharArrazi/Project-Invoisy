@@ -253,6 +253,7 @@
             <div class="pay-input" id="saleReceiverRow"><label for="saleReceiver" data-i18n="pay.receivedBy">Received By / Collected By</label><input type="text" id="saleReceiver" maxlength="80"></div>
             <div class="due"><span id="tRemainingLabel" data-i18n="sell.remaining">Remaining</span><span id="tRemaining"></span></div>
             <div class="edit-rows" id="tEditRows"></div>
+            <div class="edit-money" id="editMoney" hidden></div>
             <p class="muted small pay-hint" id="salePayHint" data-i18n="sell.payHint">Leave Amount Paid empty or 0 if the customer pays nothing now. Add payments later from Invoices.</p>
           </div>
         </div>
@@ -273,6 +274,7 @@
       <!-- RETURN (Bon de retour): shown instead of the sale panels; the sale being prepared stays as it is -->
       <div id="returnPane" class="return-pane" hidden>
         <p class="ret-flag" data-i18n="ret.flag">You are making a return. The original invoices are not changed.</p>
+        <p class="warn-box" id="retEditHeading" hidden></p>
 
         <div class="panel">
           <h2 data-i18n="ret.customer">Customer</h2>

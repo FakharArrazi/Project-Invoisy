@@ -99,3 +99,6 @@
   .doc-history .table td { display: block; border: 0; padding: 0; text-align: start; }
   .doc-history .table td.num, .doc-history .table td:nth-child(3), .doc-history .table td:nth-child(5) { text-align: end; }
 }
+
+/* Correcting the value of a line of a saved return */
+.ret-value { display: block; width: 110px; margin-top: 4px; margin-inline-start: auto; }

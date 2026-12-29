@@ -512,7 +512,7 @@ async function describeSaveFailure(e) {
   return err.message;
 }
 
-async function persistData(draft) {
+async function persistData(draft, options = {}) {
   const changes = InvoisyDB.diff(
     {
       products: state.products, invoices: state.invoices, debtTransfers: state.debtTransfers, settings: state.settings, counter: state.counter,
@@ -524,7 +524,7 @@ async function persistData(draft) {
   );
   if (InvoisyDB.isEmptyChange(changes)) return { unchanged: true };
   try {
-    const saved = await db.commitChanges(changes, { expectedRevision: state.revision });
+    const saved = await db.commitChanges(changes, { expectedRevision: state.revision, ...(options.correction ? { correction: true } : {}) });
     return { revision: saved.revision, lastSaved: saved.lastSaved };
   } catch (e) {
     return { error: await describeSaveFailure(e) };
@@ -557,7 +557,7 @@ function commit(mutate) {
       return { error: t("app.somethingWrongNotSaved", { error: errorText(e) }) };
     }
     if (result.error || result.skip) return result;
-    const saved = await persistData(draft);
+    const saved = await persistData(draft, { correction: result.correction });
     if (saved.error) return { error: saved.error };
     if (saved.unchanged) return result;
     applyData({ ...draft, lastSaved: saved.lastSaved, revision: saved.revision });
@@ -1451,9 +1451,8 @@ function findSaleItem(lineId) {
 function stockCredit(productId) {
   const edit = state.invoiceEdit;
   if (!edit) return 0;
-  let held = 0;
-  for (const item of edit.baseItems) if (item.productId === productId) held += lineStockTaken(item);
-  return Calc.cleanNumber(held);
+  const held = stockHeld(edit.base).get(productId);
+  return held ? held.qty : 0;
 }
 
 // What the sale on screen may use of a product: the shelf stock, plus what the invoice being edited has taken already.
@@ -1496,7 +1495,10 @@ function maxDeliverableNow(item, sale = state.sale, data = state) {
 // (delivers as much as is available); one they typed keeps their number, lowered if it no longer fits.
 function refitDeliverNow(item) {
   const max = maxDeliverableNow(item);
-  const typed = Calc.cleanNumber(Math.min(Math.max(0, toNumber(item.deliverNow)), item.qty, max));
+  // `deliverWanted` (a saved invoice being corrected) is the figure to come back to: typing a new quantity passes through smaller
+  // numbers ("2" on the way to "25"), which must not lower what was delivered.
+  const wanted = item.deliverWanted != null ? item.deliverWanted : item.deliverNow;
+  const typed = Calc.cleanNumber(Math.min(Math.max(0, toNumber(wanted)), item.qty, max));
   item.deliverNow = item.deliverTouched ? typed : max;
 }
 
@@ -1532,13 +1534,20 @@ function setSalePartial(lineId, on) {
 function updateSaleDeliverNow(lineId, rawQty) {
   const item = findSaleItem(lineId);
   const product = item && findProduct(item.productId);
-  if (!item || !product) return { error: t("sale.productUnavailable") };
-  if (!item.partial) return { error: t("sale.notPartial") };
+  // While a saved invoice is corrected, "Delivered" can be typed on any of its lines (a deleted product's line included).
+  const editing = Boolean(state.invoiceEdit);
+  if (!item || (!product && !(editing && item.fromInvoice))) return { error: t("sale.productUnavailable") };
+  if (!item.partial && !editing) return { error: t("sale.notPartial") };
   const raw = String(rawQty).trim();
   const qty = Number(raw);
   if (raw === "" || !Number.isFinite(qty) || qty < 0) return { error: t("sale.deliverInvalid") };
   if (Calc.isWholeUnit(item.sellingUnit) && !Number.isInteger(qty)) return { error: t("sale.deliverWhole") };
+  if (!item.partial) Object.assign(item, { partial: true, deliverNow: item.qty });
   item.deliverTouched = true;
+  if (!product) {
+    item.deliverNow = item.deliverWanted = Calc.cleanNumber(Math.min(qty, item.qty));
+    return qty > item.qty + Validation.DELIVERY_EPSILON ? { error: t("sale.deliverTooMany", { n: qtyText(item.qty, item.sellingUnit) }), clamped: true } : {};
+  }
   if (qty > item.qty + Validation.DELIVERY_EPSILON) {
     item.deliverNow = maxDeliverableNow(item);   // the quantity sold, or less when the stock can not deliver that much
     return { error: t("sale.deliverTooMany", { n: qtyText(item.qty, item.sellingUnit) }), clamped: true };
@@ -1549,6 +1558,7 @@ function updateSaleDeliverNow(lineId, rawQty) {
     return { error: t("sale.deliverNoStock", { available: stockText(product) }), clamped: true };
   }
   item.deliverNow = Calc.cleanNumber(qty);
+  if (editing) item.deliverWanted = item.deliverNow;
   return {};
 }
 
@@ -1723,6 +1733,19 @@ function lineUnitProblem(product, unit) {
 // Returns { merged: true } when the line joined an existing line of the same product and unit;
 // { error, revert: true } when the unit can't be used (the line keeps its old unit).
 function updateSaleUnit(lineId, rawUnit) {
+  const line = state.invoiceEdit ? findSaleItem(lineId) : null;
+  const share = line && line.partial && line.qty > 0 ? deliverNowQty(line) / line.qty : null;
+  const result = changeSaleUnit(lineId, rawUnit);
+  // Changing the unit of a saved line delivers nothing new: the same share stays delivered.
+  if (share !== null && !result.error && !result.merged && line.partial) {
+    const qty = line.qty * share;
+    line.deliverNow = line.deliverWanted = Calc.isWholeUnit(line.sellingUnit) ? Math.floor(qty + 1e-9) : Calc.cleanNumber(qty);
+    line.deliverTouched = true;
+  }
+  return result;
+}
+
+function changeSaleUnit(lineId, rawUnit) {
   const item = findSaleItem(lineId);
   if (!item) return { error: t("sale.lineGone") };
   if (!SALE_LINE_UNITS.includes(rawUnit)) return { error: t("sale.chooseUnit") };
@@ -1809,6 +1832,16 @@ function updateSaleQuantity(lineId, rawQty) {
     return {};
   }
   const product = item && findProduct(item.productId);
+  if (item && !product && state.invoiceEdit && item.fromInvoice) {
+    // The product was deleted since: the saved line can still be corrected (there is no stock to move).
+    const checked = Calc.validateQuantity(rawQty, item.sellingUnit);
+    if (checked.error) return { error: checked.error };
+    item.qty = checked.value;
+    if (item.partial) item.deliverNow = Math.min(toNumber(item.deliverWanted != null ? item.deliverWanted : item.deliverNow), item.qty);
+    const factor = lineFactor(item);
+    if (factor !== null && item.priceQty != null) item.priceQty = Calc.cleanNumber(item.qty * factor);
+    return {};
+  }
   if (!item || !product) return { error: t("sale.productUnavailable") };
   const checked = Calc.validateQuantity(rawQty, item.sellingUnit);
   if (checked.error) return { error: checked.error };
@@ -1858,11 +1891,10 @@ function updateSalePrice(lineId, rawPrice) {
    A custom line is { lineId, itemType: "custom", name, note?, qty, unit, unitPrice }: what was typed, nothing else. It has no productId, so no
    function that looks a product up, checks stock, converts a unit or takes stock out ever finds anything to act on (and each of them also
    skips it explicitly). Its total is qty x unitPrice, like every line, so the subtotal, the discount, the amount due and the balance treat
-   it as any other line. Adding is refused on an invoice sold in several deliveries (its lines are a record). */
+   it as any other line. */
 
 // Adds a custom line from what the person typed. { item } or { field, error }.
 function addCustomToSale(raw) {
-  if (state.invoiceEdit && state.invoiceEdit.tracked) return { field: "", error: t("edit.trackedLines") };
   const read = Validation.readCustomItemInput(raw);
   if (read.error) return read;
   const { total, ...typed } = read.item;
@@ -2246,7 +2278,7 @@ function syncSaleWithProducts() {
     // A line of the invoice being edited is never dropped, repriced or shortened behind the person's back: its price and
     // quantity are the saved ones. A problem with it (stock, a deleted product) is reported when the changes are saved.
     if (item.fromInvoice) {
-      const kept = p ? Calc.stockDeduction(p, item.qty, item.sellingUnit) : null;
+      const kept = p ? Calc.stockDeduction(p, deliverNowQty(item), item.sellingUnit) : null;
       if (p && kept && !kept.error) used.set(p.id, Calc.cleanNumber((used.get(p.id) || 0) + kept.value));
       return true;
     }
@@ -2839,7 +2871,8 @@ async function recordCollection(id, entries, note) {
    customer link, the payments, the carried-forward debt and the delivery log all stay. The invoice is edited on the Sell
    page itself: it is loaded into state.sale (saleFromInvoice) and everything the Sell page does (search, add, remove,
    quantity, unit, price, discount, the live preview) works on it. What can change is the customer's details, the lines
-   (products, quantities, units, prices) and the discount; removing EVERY line deletes the invoice and refunds the sale.
+   (products, quantities, units, prices), the discount, what was delivered and what was paid; removing EVERY line deletes the
+   invoice and refunds the sale.
 
    The rules, all in planInvoiceEdit() so the screen, the tests and the database transaction share them:
      - Stock: what the invoice originally took out of stock (the `stockDeducted` saved on each line, never recalculated from
@@ -2848,8 +2881,8 @@ async function recordCollection(id, entries, note) {
      - History: a line that is kept keeps every saved detail (unit, the price it was sold at, where that price came from, the
        size and coverage it was sold with). Only a quantity or price that was edited changes, and the line total follows. A
        new line (or a line sold in another unit now) is made like a sale line, from the product as it is now.
-     - Money: subtotal, discount and total are recalculated only when something financial was edited. Payments are never
-       edited or removed. When the new amount due is lower than what is already held (a box returned on a paid invoice), the
+     - Money: subtotal, discount and total are recalculated only when something financial was edited. Payments are only
+       changed where the administrator changed them in the list of payments. When the new amount due is lower than what is already held (a box returned on a paid invoice), the
        edit is allowed and the difference is a REFUND OR CREDIT DUE to the customer: shown on the screen and the printed
        invoice. It becomes a refund record (separate from the payments) only when it is handed back (recordRefund).
      - Rollback: with no line left the whole sale is reversed (planInvoiceRollback): the invoice is DELETED, all the stock it took
@@ -2857,8 +2890,8 @@ async function recordCollection(id, entries, note) {
        does. An invoice with no line is never kept. (Cancelled sales saved by earlier versions stay readable and can be deleted.)
      - History: each saved edit adds one entry to invoice.edits (when, totals before and after, what was paid, the quantity and
        price of every line that changed, and the stock moved), so the original values stay available for troubleshooting.
-     - An invoice sold in several deliveries keeps its products and quantities (its delivery log is a record) and can not be
-       cancelled here; prices, customer and discount can still be corrected.
+     - The administrator can correct EVERY invoice, whatever was paid, delivered, returned or cancelled: payments, refunds and the
+       goods handed over are corrected here too, and linked returns and carried debt follow (see planInvoiceEdit).
    applyInvoiceEdit() saves through commit(): invoice + stock in ONE transaction, with the usual revision check and backup. */
 
 // What a saved line took out of stock, in the product's stock unit. Lines saved by older versions may not say: they are
@@ -2922,7 +2955,16 @@ function saleFromInvoice(inv) {
   sale.sellerName = sellerNameOf(inv);   // shown, never changed: a saved invoice keeps the seller it was made with
   Object.assign(sale, invoiceAdjustInputs(inv));
   sale.delivery = deliveryInputs(inv);
-  sale.items = inv.items.map((item, index) => saleLineFromItem(item, index));
+  // What each line has handed over. An invoice with a delivery log keeps that figure while its quantity is corrected; a line of any
+  // other invoice was handed over whole, and keeps following its quantity until "Delivered" is typed.
+  const handed = Validation.isTracked(inv) ? Validation.deliveryDetail(inv).lines : null;
+  sale.items = inv.items.map((item, index) => {
+    const line = saleLineFromItem(item, index);
+    if (handed && !isCustomItem(item)) Object.assign(line, { partial: true, deliverNow: handed[index].delivered, deliverWanted: handed[index].delivered, deliverTouched: true });
+    return line;
+  });
+  sale.payments = (Array.isArray(inv.payments) ? inv.payments : []).map((p, i) => moneyRow("payments", p, i));
+  sale.refunds = Validation.refundsOf(inv).map((r, i) => moneyRow("refunds", r, i));
   return sale;
 }
 
@@ -3016,7 +3058,8 @@ function saveSellerName() {
 function editSignature(sale = state.sale) {
   return JSON.stringify({
     customer: sale.customer, second: secondCustomerName(sale),
-    items: sale.items.map((i) => [i.origIndex == null ? null : i.origIndex, i.productId, i.sellingUnit, i.qty, i.unitPrice, i.priceQty, isCustomItem(i) ? [i.name, i.unit, i.note || ""] : null]),
+    items: sale.items.map((i) => [i.origIndex == null ? null : i.origIndex, i.productId, i.sellingUnit, i.qty, i.unitPrice, i.priceQty, isCustomItem(i) ? [i.name, i.unit, i.note || ""] : null, isCustomItem(i) ? null : deliverNowQty(i)]),
+    money: [sale.payments, sale.refunds].map((rows) => (rows || []).map((r) => [r.origIndex, r.amount, r.at, r.receivedBy || ""])),
     adjust: [sale.discountType, sale.discountValue],
     delivery: [sale.delivery.person, sale.delivery.phone, sale.delivery.fee],
   });
@@ -3166,19 +3209,185 @@ function applyInvoiceRollback(d, invoiceId, options) {
   return writeRollback(d, plan);
 }
 
+/* ---------- Correcting what an invoice recorded: payments, refunds and goods handed over ----------
+   The administrator can correct any saved invoice. Payments and refunds are edited in the list shown under the totals, the goods
+   handed over on each line ("Delivered"). Both are only a draft until Save changes, and are saved with the rest of the edit. */
+
+const EPS_QTY = () => Validation.DELIVERY_EPSILON;
+
+// A saved time as the value of an <input type="datetime-local"> (local time, to the minute).
+function toLocalInput(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+const moneyRow = (kind, record, index) => ({
+  rowId: uid(), origIndex: index, amount: String(record.amount), at: toLocalInput(record.timestamp),
+  ...(kind === "payments" ? { receivedBy: record.receivedBy || "" } : {}),
+});
+
+function addEditMoney(kind) {
+  if (!state.invoiceEdit) return null;
+  const row = { rowId: uid(), origIndex: null, amount: "", at: toLocalInput(new Date().toISOString()), ...(kind === "payments" ? { receivedBy: "" } : {}) };
+  state.sale[kind] = [...(state.sale[kind] || []), row];
+  return row;
+}
+
+function setEditMoney(kind, rowId, field, value) {
+  const row = (state.sale[kind] || []).find((r) => r.rowId === rowId);
+  if (row && ["amount", "at", "receivedBy"].includes(field)) row[field] = String(value);
+}
+
+function removeEditMoney(kind, rowId) {
+  state.sale[kind] = (state.sale[kind] || []).filter((r) => r.rowId !== rowId);
+}
+
+// The payments or refunds of the edit as they will be saved. A row left as it was is the very same record (seconds and all), so
+// nothing is duplicated or rewritten by saving. { list } or { error }.
+function planMoney(kind, saved, rows) {
+  if (!Array.isArray(rows)) return { list: saved };
+  const list = [];
+  const used = new Set();
+  for (const row of rows) {
+    const orig = row.origIndex != null ? saved[row.origIndex] : null;
+    if (row.origIndex != null) {
+      if (!orig || used.has(row.origIndex)) return { error: t("edit.changedElsewhere") };
+      used.add(row.origIndex);
+    }
+    const amount = round2(Number(row.amount));
+    if (clean(row.amount) === "" || !Number.isFinite(amount) || amount <= 0) return { error: t("edit.payAmount") };
+    let timestamp = orig ? orig.timestamp : null;
+    if (!orig || row.at !== toLocalInput(orig.timestamp)) {
+      const date = new Date(row.at);
+      if (!row.at || Number.isNaN(date.getTime())) return { error: t("edit.payDate") };
+      timestamp = date.toISOString();
+    }
+    const record = orig ? { ...orig } : kind === "refunds" ? { id: uid(), reason: "refund" } : {};
+    if (!orig || amount !== round2(orig.amount)) record.amount = amount;
+    record.timestamp = timestamp;
+    if (kind === "payments" && clean(row.receivedBy) !== clean(orig && orig.receivedBy)) {
+      if (clean(row.receivedBy)) record.receivedBy = clean(row.receivedBy).slice(0, 80); else delete record.receivedBy;
+    }
+    list.push(record);
+  }
+  return { list };
+}
+
+// What each line of a saved invoice took out of stock for the goods handed over, in the stock unit it was saved with.
+function lineStockLogged(inv, item) {
+  if (isCustomItem(item)) return 0;
+  if (!Validation.isTracked(inv)) return lineStockTaken(item);
+  let total = 0;
+  for (const delivery of inv.deliveries) for (const line of delivery.lines || []) if (line.lineId === item.lineId) total += toNumber(line.stockDeducted);
+  return Calc.cleanNumber(total);
+}
+
+// Stock (in the product's stock unit) for `qty` (in the unit sold) of a line. The rate the line already used is kept; only a line
+// that handed nothing over yet is converted from its own saved size and coverage.
+function lineStockFor(orig, product, qty, before) {
+  if (!(qty > 0)) return 0;
+  if (before && before.qty > 0 && before.stock >= 0) return qty === before.qty ? before.stock : Calc.cleanNumber((before.stock * qty) / before.qty);
+  if (Calc.isUnit(orig.stockUnit)) return Returns.stockTaken({ ...orig, qty, stockDeducted: undefined });
+  const taken = product ? Calc.stockDeduction(product, qty, orig.sellingUnit) : { error: true };
+  return taken.error ? qty : taken.value;
+}
+
+// The delivery log that says what the corrected lines have handed over. Saved entries stay as they are as far as they are still
+// true: less delivered is taken off the latest entries first, more delivered is one new entry dated now, and the entries of a
+// line that is gone lose that line. `rows`: [{ item (with lineId), delivered, stock, isNew }].
+function correctedDeliveries(inv, rows, now) {
+  const wanted = new Map(rows.map((r) => [r.item.lineId, r]));
+  const extra = [];
+  let log;
+  if (Validation.isTracked(inv)) {
+    log = structuredClone(inv.deliveries);
+  } else {
+    // The invoice had no log: everything on it had left with the sale.
+    const sale = [];
+    for (const r of rows) {
+      if (r.isNew) continue;
+      const qty = Math.min(r.delivered, r.soldBefore);
+      if (qty > 0) sale.push({ lineId: r.item.lineId, qty, stockDeducted: r.delivered === qty ? r.stock : Calc.cleanNumber((r.stock * qty) / r.delivered) });
+    }
+    log = sale.length ? [{ id: uid(), type: "sale", date: inv.date, lines: sale }] : [];
+  }
+  const sum = (lineId, key) => Calc.cleanNumber(log.reduce((s, d) => s + d.lines.reduce((a, l) => a + (l.lineId === lineId ? toNumber(l[key]) : 0), 0), 0));
+  for (const entry of log) entry.lines = entry.lines.filter((l) => wanted.has(l.lineId));
+  for (const [lineId, row] of wanted) {
+    let over = Calc.cleanNumber(sum(lineId, "qty") - row.delivered);
+    for (let i = log.length - 1; i >= 0 && over > EPS_QTY(); i--) {
+      for (const line of log[i].lines) {
+        if (line.lineId !== lineId || !(over > 0)) continue;
+        const take = Math.min(over, line.qty);
+        line.stockDeducted = Calc.cleanNumber(line.stockDeducted - (line.stockDeducted * take) / line.qty);
+        line.qty = Calc.cleanNumber(line.qty - take);
+        over = Calc.cleanNumber(over - take);
+      }
+      log[i].lines = log[i].lines.filter((l) => l.qty > EPS_QTY());
+    }
+    const short = Calc.cleanNumber(row.delivered - sum(lineId, "qty"));
+    if (short > EPS_QTY()) extra.push({ lineId, qty: short, stockDeducted: Math.max(0, Calc.cleanNumber(row.stock - sum(lineId, "stockDeducted"))) });
+    // The stock of a line in the log adds up to exactly what the line holds now (no rounding left behind).
+    const off = Calc.cleanNumber(row.stock - sum(lineId, "stockDeducted") - extra.filter((l) => l.lineId === lineId).reduce((a, l) => a + l.stockDeducted, 0));
+    if (Math.abs(off) > 1e-9) {
+      const last = extra.find((l) => l.lineId === lineId) || [...log].reverse().flatMap((d) => d.lines).find((l) => l.lineId === lineId);
+      if (last) last.stockDeducted = Math.max(0, Calc.cleanNumber(last.stockDeducted + off));
+    }
+  }
+  log = log.filter((d) => d.lines.length);
+  if (extra.length) log.push({ id: uid(), type: "collection", date: now, lines: extra });
+  return log;
+}
+
+// An invoice whose unpaid balance was carried to newer invoices and is now smaller than what was carried (made cheaper, or a
+// payment added): the newest carried amounts are lowered to what is still owed, on the ledger and on the invoice that took them.
+// Works on the data copy `world`; `touched` collects the changed invoice ids.
+function reconcileCarried(world, invoiceId, touched, at, depth = 0) {
+  const find = (id) => world.invoices.findIndex((i) => i.id === id);
+  const source = world.invoices[find(invoiceId)];
+  if (!source || depth > world.invoices.length) return;
+  let over = round2(Validation.netPaid(source) + Validation.transferredOut(source, world.debtTransfers) - Validation.amountDue(source));
+  if (!(over > 0.005)) return;
+  const moves = world.debtTransfers.filter((tr) => tr.sourceInvoiceId === invoiceId)
+    .sort((a, b) => invoiceSequence(b.targetInvoiceNumber) - invoiceSequence(a.targetInvoiceNumber));
+  for (const move of moves) {
+    if (!(over > 0.005)) break;
+    const take = Math.min(over, move.amount);
+    over = round2(over - take);
+    const left = round2(move.amount - take);
+    const index = find(move.targetInvoiceId);
+    const target = structuredClone(world.invoices[index]);
+    target.carriedForward = Validation.carriedLines(target)
+      .map((l) => (l.transferId === move.id ? { ...l, amount: left } : l))
+      .filter((l) => l.amount > 0);
+    if (!target.carriedForward.length) delete target.carriedForward;
+    if (left > 0) move.amount = left;
+    else world.debtTransfers = world.debtTransfers.filter((tr) => tr.id !== move.id);
+    const excess = Math.min(Validation.creditedTotal(target), round2(Validation.netPaid(target) - Validation.amountDue(target)));
+    if (excess > 0) Returns.releaseCredit(world, target, excess, "invoice-edit", at);
+    world.invoices[index] = target;
+    touched.add(target.id);
+    reconcileCarried(world, target.id, touched, at, depth + 1);
+  }
+}
+
 // Plans the corrected invoice WITHOUT changing anything.
-//   edit: { sale, baseItems?, confirmedRefund? }
-//     sale = a Sell page sale (customer, secondCustomer, items, discountType/Value). A line that is a saved line
-//            of the invoice carries origIndex (its position on the saved invoice); a line added now has none.
-//     baseItems = the lines the person started from: when the invoice changed meanwhile (another window), the edit is refused.
+//   edit: { sale, base?, baseItems?, confirmedRefund? }
+//     sale = a Sell page sale (customer, secondCustomer, items, discountType/Value, payments, refunds). A line that is a saved
+//            line of the invoice carries origIndex (its position on the saved invoice); a line added now has none. A line with
+//            `partial` has handed over `deliverNow`, any other line everything.
+//     base / baseItems = what the person started from: when the invoice changed meanwhile (another window), the edit is refused.
 //     confirmedRefund = the refund the person confirmed when cancelling: cancelling refuses when payments changed since.
-// Returns { skip: true } (nothing to change) or { invoice, stockChanges: Map(productId -> new stock), refundDue }, or - with every line removed -
-// the rollback plan { deleted: true, stockChanges, stock, notRestored, refund, entry } (no `invoice`: it will not exist),
-// or { error }. A problem found after the corrected invoice could be worked out still carries it as `invoice` (the live preview uses it).
+// Returns { skip: true } (nothing to change) or { invoice, stockChanges: Map(productId -> new stock), refundDue, others: [invoices
+// that change with it], transfers, returns, returnChanges, rollbackLog }, or - with every line removed - the rollback plan
+// { deleted: true, stockChanges, stock, notRestored, refund, entry }, or { error }. A problem found after the corrected invoice
+// could be worked out still carries it as `invoice` (the live preview uses it).
 function planInvoiceEdit(d, invoiceId, edit) {
   const inv = d.invoices.find((i) => i.id === invoiceId);
   if (!inv) return { error: t("edit.gone") };
-  if (Validation.isCancelled(inv)) return { error: t("edit.cancelledLocked", { number: inv.invoiceNumber }) };
+  if (edit.base && !Validation.sameValue(edit.base, inv)) return { error: t("edit.changedElsewhere") };
   if (edit.baseItems && !Validation.sameValue(edit.baseItems, inv.items)) return { error: t("edit.changedElsewhere") };
   const sale = edit.sale;
   const lines = Array.isArray(sale.items) ? sale.items : [];
@@ -3188,14 +3397,28 @@ function planInvoiceEdit(d, invoiceId, edit) {
     const plan = planInvoiceRollback(d, invoiceId, { reason: "edit", confirmedRefund: edit.confirmedRefund });
     return plan.error ? plan : { ...plan, deleted: true };
   }
-  const tracked = Validation.isTracked(inv);
+  const wasTracked = Validation.isTracked(inv);
+  const cancelled = Validation.isCancelled(inv);
+  const saved = Validation.deliveryDetail(inv).lines;   // per saved line: what had been handed over
+  const logged = inv.items.map((item) => lineStockLogged(inv, item));
   const used = new Set();
   const restore = new Map();   // productId -> stock the invoice holds now, to give back
   const take = new Map();      // productId -> stock the corrected lines need
   const bump = (map, id, n) => map.set(id, Calc.cleanNumber((map.get(id) || 0) + n));
   let linesChanged = lines.length !== inv.items.length;
+  let deliveryChanged = false;
   const items = [];
   const origOf = [];           // per line: the saved line it keeps, or null for a line made now
+  const rows = [];             // per stock line: what it hands over and the stock that takes
+  const remade = [];           // [saved line, the line that replaces it] (sold in another unit now)
+
+  // What a line has handed over: everything, unless it says otherwise.
+  const handedOver = (line, qty, unit, name) => {
+    if (!line.partial) return { value: qty };
+    const now = Number(line.deliverNow);
+    if (!Number.isFinite(now) || now < 0 || now > qty + EPS_QTY() || (Calc.isWholeUnit(unit) && !Number.isInteger(now))) return { error: t("sale.deliverLine", { name }) };
+    return { value: Calc.cleanNumber(Math.min(now, qty)) };
+  };
 
   for (const line of lines) {
     const orig = line.origIndex != null ? inv.items[line.origIndex] : null;
@@ -3210,7 +3433,6 @@ function planInvoiceEdit(d, invoiceId, edit) {
         used.add(line.origIndex);
         const item = { ...orig, ...read.item };
         if (read.item.note === undefined) delete item.note;
-        if (tracked && item.qty !== orig.qty) return { error: t("edit.trackedQty", { name: invoiceItemLabel(orig) }) };
         if (!Validation.sameValue(item, orig)) linesChanged = true;
         if (line.origIndex !== items.length) linesChanged = true;   // moved or an earlier line removed
         items.push(item);
@@ -3238,12 +3460,7 @@ function planInvoiceEdit(d, invoiceId, edit) {
       if (qtyChanged) {
         const checked = Calc.validateQuantity(line.qty, orig.sellingUnit);
         if (checked.error) return { error: t("edit.lineError", { name, error: checked.error }) };
-        if (tracked) return { error: t("edit.trackedQty", { name }) };
-        if (!product) return { error: t("edit.productGone", { name }) };
-        if (Calc.isUnit(orig.stockUnit) && Calc.isUnit(product.stockUnit) && orig.stockUnit !== product.stockUnit) return { error: t("edit.stockUnitChanged", { name }) };
         item.qty = Calc.cleanNumber(checked.value);
-        // The conversion this line was sold with is kept: its stock use follows the quantity in proportion.
-        item.stockDeducted = Calc.cleanNumber(lineStockTaken(orig) * item.qty / orig.qty);
         // The area the boxes contain follows the corrected quantity (from the coverage saved on the line, not the product's current one).
         if (item.suppliedArea != null) {
           const perUnit = Calc.getUnitFactor(item, item.sellingUnit, item.priceUnit);
@@ -3261,11 +3478,16 @@ function planInvoiceEdit(d, invoiceId, edit) {
       }
       if (qtyChanged || priceChanged) { item.total = total; linesChanged = true; }
       if (line.origIndex !== items.length) linesChanged = true;   // moved or an earlier line removed
-      // Stock: the invoice's own record of what it took, against what the (possibly new) quantity takes.
-      if (product) {
-        bump(restore, product.id, lineStockTaken(orig));
-        bump(take, product.id, lineStockTaken(item));
-      }
+      // Stock: the invoice's own record of what it took, against what the goods handed over now take.
+      const handed = handedOver(line, item.qty, orig.sellingUnit, name);
+      if (handed.error) return { error: handed.error };
+      const before = { qty: saved[line.origIndex].delivered, stock: logged[line.origIndex] };
+      const moved = cancelled || handed.value !== before.qty;
+      if (moved && product && Calc.isUnit(orig.stockUnit) && Calc.isUnit(product.stockUnit) && orig.stockUnit !== product.stockUnit) return { error: t("edit.stockUnitChanged", { name }) };
+      const stock = lineStockFor(orig, product, handed.value, before);
+      if (handed.value !== before.qty) deliveryChanged = true;
+      if (product) bump(take, product.id, stock);
+      rows.push({ item, delivered: handed.value, stock, isNew: false, soldBefore: orig.qty, changed: moved || qtyChanged });
       items.push(item);
       origOf.push(orig);
     } else {
@@ -3278,30 +3500,62 @@ function planInvoiceEdit(d, invoiceId, edit) {
       if (unit === "m2" && Calc.suppliesInBoxes(product)) return { error: t("sale.areaInBoxes", { name: product.name }) };
       const checked = Calc.validateQuantity(line.qty, unit);
       if (checked.error) return { error: t("edit.lineError", { name, error: checked.error }) };
-      const taken = Calc.stockDeduction(product, checked.value, unit);
-      if (taken.error) return { error: taken.error };
+      const qty = Calc.cleanNumber(checked.value);
+      const handed = handedOver(line, qty, unit, name);
+      if (handed.error) return { error: handed.error };
+      const whole = Calc.stockDeduction(product, qty, unit);
+      const taken = handed.value > 0 ? Calc.stockDeduction(product, handed.value, unit) : { value: 0 };
+      if (whole.error || taken.error) return { error: whole.error || taken.error };
       const sold = soldLine({ ...line, fromInvoice: false }, product);
       if (!Number.isFinite(sold.unitPrice) || sold.unitPrice < 0 || !Number.isFinite(sold.lineTotal != null ? sold.lineTotal : Calc.calculateLineTotal(sold.qty, sold.unitPrice))) return { error: t("edit.linePrice", { name }) };
-      items.push(invoiceLineData({ ...sold, qty: Calc.cleanNumber(checked.value) }, product, taken.value));
+      const item = invoiceLineData({ ...sold, qty }, product, taken.value);
+      items.push(item);
       origOf.push(null);
+      if (orig) remade.push([orig, item]);
       bump(take, product.id, taken.value);
+      rows.push({ item, delivered: handed.value, stock: taken.value, isNew: true, soldBefore: 0, changed: true });
       linesChanged = true;
     }
   }
-  // A saved line that was removed (or replaced by another unit) hands its stock back.
+  // What the saved invoice holds is given back (a cancelled sale already gave everything back and holds nothing).
   inv.items.forEach((orig, index) => {
-    if (used.has(index) || isCustomItem(orig)) return;   // a removed custom line gives nothing back: it never took any stock
+    if (isCustomItem(orig)) return;   // a custom line never took any stock
     const product = findProduct(orig.productId, d);
-    if (product) bump(restore, product.id, lineStockTaken(orig));
+    if (!product) return;
+    if (!cancelled) bump(restore, product.id, logged[index]);
   });
+  const changedUnit = inv.items.find((orig, index) => !used.has(index) && !isCustomItem(orig) && logged[index] > 0 && !cancelled &&
+    Calc.isUnit(orig.stockUnit) && (findProduct(orig.productId, d) || {}).stockUnit && orig.stockUnit !== findProduct(orig.productId, d).stockUnit);
+  if (changedUnit) return { error: t("edit.stockUnitChanged", { name: invoiceItemLabel(changedUnit) }) };
+
+  // ----- the goods handed over -----
+  const now = new Date().toISOString();
+  const tracked = wasTracked || rows.some((r) => r.item.qty - r.delivered > EPS_QTY());
+  let deliveries = null;
+  if (tracked) {
+    for (const r of rows) if (!r.item.lineId) r.item.lineId = uid();
+    deliveries = correctedDeliveries(inv, rows, now);
+    // items[].stockDeducted of an invoice with a log is what the sale itself took out.
+    for (const r of rows) {
+      if (!r.changed && wasTracked) continue;
+      r.item.stockDeducted = Calc.cleanNumber(deliveries.filter((e) => e.type === "sale").reduce((s, e) => s + e.lines.filter((l) => l.lineId === r.item.lineId).reduce((a, l) => a + l.stockDeducted, 0), 0));
+    }
+    if (!wasTracked || !Validation.sameValue(deliveries, inv.deliveries)) deliveryChanged = true;
+  } else {
+    for (const r of rows) if (r.changed) r.item.stockDeducted = r.stock;
+  }
+
   // What changed on each line, kept for the history (a line that stayed the same is not listed).
   const lineLog = [];
   items.forEach((item, n) => {
     const orig = origOf[n];
     if (orig) {
-      if (item.qty === orig.qty && item.unitPrice === orig.unitPrice && !(isCustomItem(item) && (item.name !== orig.name || item.unit !== orig.unit))) return;
+      const row = rows.find((r) => r.item === item);
+      const before = saved[inv.items.indexOf(orig)].delivered;
+      const delivered = row && row.delivered !== before ? { deliveredBefore: before, deliveredAfter: row.delivered } : {};
+      if (item.qty === orig.qty && item.unitPrice === orig.unitPrice && delivered.deliveredAfter === undefined && !(isCustomItem(item) && (item.name !== orig.name || item.unit !== orig.unit))) return;
       lineLog.push({ name: invoiceItemLabel(orig), unit: isCustomItem(orig) ? orig.unit : orig.sellingUnit, qtyBefore: orig.qty, qtyAfter: item.qty,
-        ...(item.unitPrice !== orig.unitPrice ? { priceBefore: orig.unitPrice, priceAfter: item.unitPrice } : {}) });
+        ...(item.unitPrice !== orig.unitPrice ? { priceBefore: orig.unitPrice, priceAfter: item.unitPrice } : {}), ...delivered });
     } else {
       lineLog.push({ name: invoiceItemLabel(item), unit: isCustomItem(item) ? item.unit : item.sellingUnit, qtyBefore: 0, qtyAfter: item.qty, priceAfter: item.unitPrice });
     }
@@ -3309,7 +3563,6 @@ function planInvoiceEdit(d, invoiceId, edit) {
   inv.items.forEach((orig, index) => {
     if (!used.has(index)) lineLog.push({ name: invoiceItemLabel(orig), unit: isCustomItem(orig) ? orig.unit : orig.sellingUnit, qtyBefore: orig.qty, qtyAfter: 0, priceBefore: orig.unitPrice });
   });
-  if (tracked && (items.length !== inv.items.length || items.some((i, n) => i.lineId !== inv.items[n].lineId || i.qty !== inv.items[n].qty))) return { error: t("edit.trackedLines") };
 
   // ----- the discount -----
   const adjust = {
@@ -3328,7 +3581,22 @@ function planInvoiceEdit(d, invoiceId, edit) {
   const sameAdjust = (type, value, beforeType, beforeValue) => (toNumber(value) === 0 && toNumber(beforeValue) === 0) || (type === beforeType && toNumber(value) === toNumber(beforeValue));
   const adjustChanged = !sameAdjust(adjust.discountType, adjust.discountValue, before.discountType, before.discountValue);
 
+  // ----- the payments and refunds -----
+  const savedPayments = Array.isArray(inv.payments) ? inv.payments : [];
+  const savedRefunds = Validation.refundsOf(inv);
+  const payments = planMoney("payments", savedPayments, sale.payments);
+  const refunds = planMoney("refunds", savedRefunds, sale.refunds);
+  if (payments.error || refunds.error) return { error: payments.error || refunds.error };
+  const moneyChanged = !Validation.sameValue(payments.list, savedPayments) || !Validation.sameValue(refunds.list, savedRefunds);
+
   const updated = { ...inv, customer: editedCustomer(inv, sale), items };
+  if (deliveries) updated.deliveries = deliveries;
+  if (moneyChanged) {
+    updated.payments = payments.list;
+    if (refunds.list.length) updated.refunds = refunds.list; else delete updated.refunds;
+  }
+  // A cancelled sale that is corrected is a sale again: its goods leave stock and the cancellation moves into the history.
+  if (cancelled) delete updated.cancellation;
   // The client's new details, also on the invoices linked to this one through carried debt (the ones reported into it, and the ones it was
   // reported into): only when "update all" was chosen, only the details that changed (and the emptied ones the person asked to empty too),
   // and saved in the same transaction (applyInvoiceEdit). `keepHere` and no decision leave the linked invoices exactly as they are.
@@ -3359,68 +3627,101 @@ function planInvoiceEdit(d, invoiceId, edit) {
 
   // Nothing at all changed: there is nothing to save.
   if (Validation.sameValue(updated, inv)) return { skip: true, invoice: inv };
-  const now = new Date().toISOString();
   updated.updatedAt = now;
   const stockChanges = new Map();
   const stockLog = [];
-  const result = { invoice: updated, stockChanges, refundDue: 0, renamed };
+  const result = { invoice: updated, stockChanges, refundDue: 0, renamed, others: [], returnChanges: [] };
   // ----- the stock: given back and taken, per product, as one net change -----
   for (const productId of new Set([...restore.keys(), ...take.keys()])) {
     const product = findProduct(productId, d);
     const available = Calc.cleanNumber(product.stock + (restore.get(productId) || 0));
     const needed = take.get(productId) || 0;
-    if (!Calc.hasEnoughStock(available, needed)) {
+    const next = Math.max(0, Calc.cleanNumber(available - needed));
+    if (needed > (restore.get(productId) || 0) && !Calc.hasEnoughStock(available, needed)) {
       return { ...result, error: t("edit.noStock", { name: product.name, needed: stockText(product, needed), available: stockText(product, available) }) };
     }
-    const next = Math.max(0, Calc.cleanNumber(available - needed));
     if (next !== product.stock) {
       stockChanges.set(productId, next);
       stockLog.push({ productId, name: product.name, unit: product.stockUnit || null, change: Calc.cleanNumber(next - product.stock) });
     }
   }
-  // ----- the money: payments stay exactly as recorded. Money held for the invoice (payments less refunds already handed back)
-  //       above the new amount due is a refund or credit owed to the customer: it is worked out and shown, but never turned
-  //       into a payment record. It is recorded as a refund only when it is handed back (recordRefund). -----
-  const paid = Validation.paidTotal(inv);
+  // ----- the money: money held for the invoice (payments less refunds already handed back) above the new amount due is a
+  //       refund or credit owed to the customer: it is worked out and shown, never turned into a payment record. -----
   // Return credit above what the invoice now asks for goes back to the customer's credit first; only cash can be refunded.
   const excess = Math.min(Validation.creditedTotal(updated), round2(Validation.netPaid(updated) - Validation.amountDue(updated)));
-  let returns = d.returns || [];
-  if (excess > 0) {
-    returns = structuredClone(returns);
-    updated.credits = structuredClone(updated.credits);
-    result.creditReleased = Returns.releaseCredit({ returns }, updated, excess, "invoice-edit", now);
-    result.returns = returns;
+  const posted = Returns.postedFor(d.returns, invoiceId);
+  const carriedOut = Validation.transferredOut(inv, d.debtTransfers || []) > 0;
+  const replaced = new Map(renamed.map((r) => [r.id, r]));
+  let world = null;
+  if (excess > 0 || posted.length || carriedOut) {
+    // Returns, carried debt or return credit hang on this invoice: they are corrected on a copy of the data first.
+    world = {
+      products: structuredClone(d.products), invoices: d.invoices.map((i) => (i.id === invoiceId ? updated : replaced.get(i.id) || i)),
+      debtTransfers: structuredClone(d.debtTransfers || []), returns: structuredClone(d.returns || []),
+      settings: structuredClone(d.settings || state.settings), counter: d.counter,
+    };
+    for (const [productId, stock] of stockChanges) findProduct(productId, world).stock = stock;
+    const touched = new Set();
+    if (excess > 0) {
+      updated.credits = structuredClone(updated.credits);
+      result.creditReleased = Returns.releaseCredit(world, updated, excess, "invoice-edit", now);
+    }
+    if (carriedOut) reconcileCarried(world, invoiceId, touched, now);
+    if (posted.length && !cancelled) {
+      // Which key a returned line has now (a corrected price or unit changes it).
+      const keys = new Map();
+      items.forEach((item, n) => { if (origOf[n]) keys.set(Returns.lineKey(origOf[n]), Returns.lineKey(item)); });
+      for (const [orig, item] of remade) keys.set(Returns.lineKey(orig), Returns.lineKey(item));
+      const synced = Returns.syncInvoice(world, inv, updated, keys, now);
+      if (synced.error) return { ...result, error: synced.error };
+      result.returnChanges = synced.changes;
+    }
+    result.invoice = world.invoices.find((i) => i.id === invoiceId);
+    const unchanged = new Set(d.invoices);
+    result.others = world.invoices.filter((i) => i.id !== invoiceId && !unchanged.has(i));
+    result.transfers = world.debtTransfers;
+    result.returns = world.returns;
+    result.rollbackLog = world.settings.rollbackLog;
+    stockChanges.clear();
+    for (const p of world.products) if (p.stock !== findProduct(p.id, d).stock) stockChanges.set(p.id, p.stock);
+  } else {
+    result.others = renamed;
   }
-  result.refundDue = Validation.refundDue(updated);
+  const next = result.invoice;
+  result.refundDue = Validation.refundDue(next);
   // ----- the history: this edit's entry, added to the earlier ones -----
-  updated.edits = [...(Array.isArray(inv.edits) ? inv.edits : []), {
-    at: now, totalBefore: inv.total, totalAfter: updated.total, paid,
-    ...(Validation.deliveryFeeOf(inv) !== Validation.deliveryFeeOf(updated) ? { deliveryFeeBefore: Validation.deliveryFeeOf(inv), deliveryFeeAfter: Validation.deliveryFeeOf(updated) } : {}),
+  next.edits = [...(Array.isArray(inv.edits) ? inv.edits : []), {
+    at: now, totalBefore: inv.total, totalAfter: next.total, paid: Validation.paidTotal(inv),
+    ...(Validation.deliveryFeeOf(inv) !== Validation.deliveryFeeOf(next) ? { deliveryFeeBefore: Validation.deliveryFeeOf(inv), deliveryFeeAfter: Validation.deliveryFeeOf(next) } : {}),
     ...(result.refundDue > 0 ? { refundDue: result.refundDue } : {}),
     ...(lineLog.length ? { lines: lineLog } : {}),
     ...(stockLog.length ? { stock: stockLog } : {}),
+    ...(moneyChanged ? { paymentsBefore: structuredClone(savedPayments), ...(savedRefunds.length ? { refundsBefore: structuredClone(savedRefunds) } : {}) } : {}),
+    ...(deliveryChanged && wasTracked ? { deliveriesBefore: structuredClone(inv.deliveries) } : {}),
+    ...(cancelled ? { cancellationRemoved: structuredClone(inv.cancellation) } : {}),
+    ...(result.returnChanges.length ? { returns: result.returnChanges } : {}),
   }];
   // ----- what the database would refuse anyway, said plainly first -----
-  const why = Validation.invoiceProblem(updated);
+  const why = Validation.invoiceProblem(next);
   if (why) return { ...result, error: t("edit.invalid", { number: inv.invoiceNumber, problem: why }) };
-  const history = Validation.deliveryHistoryProblem(inv, updated);
-  if (history) return { ...result, error: t("edit.invalid", { number: inv.invoiceNumber, problem: history }) };
-  const after = new Map([[invoiceId, updated], ...renamed.map((r) => [r.id, r])]);
-  const ledger = Validation.ledgerProblems(d.invoices.map((i) => after.get(i.id) || i), d.debtTransfers || []);
+  const changed = new Map([[invoiceId, next], ...result.others.map((r) => [r.id, r])]);
+  const invoices = d.invoices.map((i) => changed.get(i.id) || i);
+  const ledger = Validation.ledgerProblems(invoices, result.transfers || d.debtTransfers || []);
   if (ledger.length) {
     // The details were changed on an invoice that is linked to others through carried debt and the others were not updated: say what to do.
     const linked = changes.length && !sale.renameReported ? linkedIds() : [];
     if (linked.length) {
       const numbers = invoiceNumbersOf(linked, d.invoices).join(", ");
       const message = sale.keepHere ? t("debt.syncBlocked", { numbers })
-        : nameOnly ? t("debt.renameNeeded", { from: (inv.customer && inv.customer.name) || "", to: updated.customer.name, numbers })
+        : nameOnly ? t("debt.renameNeeded", { from: (inv.customer && inv.customer.name) || "", to: next.customer.name, numbers })
         : t("debt.syncNeeded", { changes: syncChangesText(changes), numbers });
       return { ...result, error: message };
     }
     return { ...result, error: ledger[0] };
   }
+  const returns = result.returns || d.returns || [];
   if (returns.length) {
-    const broken = Returns.problems(d.invoices.map((i) => after.get(i.id) || i), returns);
+    const broken = Returns.problems(invoices, returns);
     if (broken.length) return { ...result, error: broken[0] };
   }
   return result;
@@ -3428,18 +3729,19 @@ function planInvoiceEdit(d, invoiceId, edit) {
 
 // Saves a planned edit on the data draft `d`. All or nothing: any problem returns { error } and the draft is thrown away.
 // With every product removed the invoice is rolled back instead (result { deleted: true, refund, entry, ... }).
+// `correction` tells the database this write is the administrator correcting recorded history (see database.js, commitInTx).
 function applyInvoiceEdit(d, invoiceId, edit) {
   const plan = planInvoiceEdit(d, invoiceId, edit);
   if (plan.error) return { error: plan.error };
   if (plan.skip) return { skip: true, invoice: plan.invoice };
   if (plan.deleted) return writeRollback(d, plan);
-  const index = d.invoices.findIndex((i) => i.id === invoiceId);
-  d.invoices[index] = plan.invoice;
-  // The linked invoices that got the new customer name too (only the name differs from what they were).
-  for (const copy of plan.renamed || []) d.invoices[d.invoices.findIndex((i) => i.id === copy.id)] = copy;
+  // The corrected invoice, and every other invoice the correction reaches (renamed, carried debt, return credit).
+  for (const copy of [plan.invoice, ...plan.others]) d.invoices[d.invoices.findIndex((i) => i.id === copy.id)] = copy;
   for (const [productId, stock] of plan.stockChanges) findProduct(productId, d).stock = stock;
+  if (plan.transfers) d.debtTransfers = plan.transfers;
   if (plan.returns) d.returns = plan.returns;
-  return { invoice: plan.invoice };
+  if (plan.rollbackLog) d.settings.rollbackLog = plan.rollbackLog;
+  return { invoice: plan.invoice, correction: true, returnChanges: plan.returnChanges };
 }
 
 // Records money handed back to the customer for an invoice that holds more than it asks for (made cheaper after it was paid).
@@ -3472,7 +3774,6 @@ function startEditInvoice(id) {
   const inv = state.invoices.find((i) => i.id === id);
   if (!inv) return { error: t("edit.gone") };
   if (!canWrite()) { const error = blockedMessage(); notify(error, "error"); return { error }; }
-  if (Validation.isCancelled(inv)) { const error = t("edit.cancelledLocked", { number: inv.invoiceNumber }); notify(error, "error"); return { error }; }
   if (state.invoiceEdit) {
     if (state.invoiceEdit.id === id) { showView("sell", { keepPreview: true }); return {}; }
     if (editDirty() && !confirm(t("edit.leaveConfirm"))) return { stayed: true };
@@ -3481,7 +3782,7 @@ function startEditInvoice(id) {
   const sale = saleFromInvoice(inv);
   state.invoiceEdit = {
     id, returnTo: state.view === "invoices" ? "invoices" : "sell",
-    baseItems: structuredClone(inv.items), tracked: Validation.isTracked(inv),
+    base: structuredClone(inv),
     stash: { sale: state.sale, previewInvoice: state.previewInvoice, debtUi: state.debtUi },
     initial: "",
   };
@@ -3513,7 +3814,7 @@ function endEdit() {
 // The plan for what is typed now (for the live preview, the summary and Save).
 function editPlan() {
   const edit = state.invoiceEdit;
-  return planInvoiceEdit(state, edit.id, { sale: state.sale, baseItems: edit.baseItems });
+  return planInvoiceEdit(state, edit.id, { sale: state.sale, base: edit.base });
 }
 
 // The corrected invoice as it would be saved (the preview): not saved, never stored.
@@ -3546,18 +3847,39 @@ function renderEditChrome() {
   if (on && inv) {
     $("editHeading").textContent = t("edit.heading", { number: inv.invoiceNumber });
     const noteLines = [];
-    if (edit.tracked) noteLines.push(t("edit.trackedNote"));
+    if (Validation.isCancelled(inv)) noteLines.push(t("edit.reinstateNote"));
     if (toNumber(inv.tax) > 0) noteLines.push(t("edit.legacyTaxNote", { tax: money(toNumber(inv.tax), inv.currency) }));
     $("editNotes").hidden = noteLines.length === 0;
     $("editNotes").textContent = noteLines.join(" ");
   }
-  for (const id of ["clearSale", "completeSale", "payInputRow", "salePayHint"]) $(id).hidden = on;
-  for (const id of ["editCancel", "editSave", "editSavePrint"]) $(id).hidden = !on;
-  const locked = on && edit.tracked;
-  $("search").disabled = locked;
-  $("addQty").disabled = locked;
-  $("addUnit").disabled = locked;
-  $("addCustomItem").disabled = locked;
+  for (const id of ["clearSale", "completeSale", "payInputRow", "saleReceiverRow", "salePayHint"]) $(id).hidden = on;
+  for (const id of ["editCancel", "editSave", "editSavePrint", "editMoney"]) $(id).hidden = !on;
+  if (on) renderEditMoney();
+}
+
+// The payments and refunds of the invoice being corrected. The list is rebuilt only when rows are added or removed (or the
+// language changes), so the box being typed in is never replaced.
+let editMoneyShape = "";
+function renderEditMoney() {
+  const lists = [["payments", state.sale.payments || []], ["refunds", state.sale.refunds || []]];
+  const shape = JSON.stringify([I18n.language(), currencyUnit(), state.invoiceEdit.id, lists.map(([, rows]) => rows.map((r) => r.rowId))]);
+  if (shape === editMoneyShape) return;
+  editMoneyShape = shape;
+  const field = (kind, row, name, type, label, extra = "") => `<input type="${type}" data-money="${kind}" data-row="${esc(row.rowId)}" data-money-field="${name}" value="${esc(row[name])}" aria-label="${esc(label)}" placeholder="${esc(label)}"${extra}>`;
+  $("editMoney").innerHTML = lists.map(([kind, rows]) => (kind === "refunds" && !rows.length ? "" :
+    `<h3>${esc(t(kind === "payments" ? "edit.payments" : "edit.refunds"))}</h3>` + rows.map((row) => `<div class="edit-money-row">` +
+      field(kind, row, "amount", "number", t("edit.amount"), ' min="0" step="any"') +
+      field(kind, row, "at", "datetime-local", t("edit.date")) +
+      (kind === "payments" ? field(kind, row, "receivedBy", "text", t("pay.receivedBy"), ' maxlength="80"') : "") +
+      `<button type="button" class="btn small danger" data-money-remove="${kind}" data-row="${esc(row.rowId)}">${esc(t("common.remove"))}</button></div>`).join(""))).join("") +
+    `<button type="button" class="btn small" data-money-add="payments">${esc(t("edit.addPayment"))}</button>`;
+}
+
+// One saved return the correction changes, in words.
+function returnChangeText(change) {
+  return change.after == null
+    ? t("edit.returnRemoved", { number: change.number, before: money(change.before) })
+    : t("edit.returnRevised", { number: change.number, before: money(change.before), after: money(change.after) });
 }
 
 // The summary of the sale on screen while an invoice is edited: the corrected totals, what is already paid, what remains, the
@@ -3596,6 +3918,7 @@ function renderEditTotals() {
     (pay.refunded > 0 && !plan.deleted ? row(t("inv.refunded"), money(pay.refunded, cur)) : "") +
     (plan.deleted ? row(t("edit.refundNow"), money(plan.refund, cur), "due edit-warn") : pay.refundDue > 0 ? row(t("edit.refundDue"), money(pay.refundDue, cur), "due edit-warn") : "") +
     (plan.deleted ? "" : row(t("edit.statusAfter"), pay.status)) +
+    (plan.returnChanges || []).map((change) => `<div class="edit-warn"><span>${esc(returnChangeText(change))}</span></div>`).join("") +
     editStockRows(plan, row);
   const bad = Boolean(plan.error);
   showError("saleError", plan.error || "");
@@ -3636,7 +3959,7 @@ function saveInvoiceEdit(options = {}) {
       notify(plan.error, "error");
       return;
     }
-    const input = { sale: structuredClone(state.sale), baseItems: edit.baseItems };
+    const input = { sale: structuredClone(state.sale), base: edit.base };
     if (plan.deleted) {
       const inv = state.invoices.find((i) => i.id === edit.id);
       const question = t("edit.cancelConfirm", {
@@ -3646,6 +3969,9 @@ function saveInvoiceEdit(options = {}) {
       }) + (plan.deliveryFee > 0 ? "\n" + t("rollback.feeNote", { fee: money(plan.deliveryFee, inv.currency) }) : "");
       if (!confirm(question)) return;   // nothing was changed
       input.confirmedRefund = plan.refund;
+    } else if (plan.returnChanges && plan.returnChanges.length) {
+      // Saved returns change with this correction: say which and how before anything is written.
+      if (!confirm([t("edit.returnsChange"), ...plan.returnChanges.map(returnChangeText)].join("\n"))) return;
     }
     const r = await commit((d) => applyInvoiceEdit(d, edit.id, input));
     if (r.error) {
@@ -3681,8 +4007,10 @@ function saveInvoiceEdit(options = {}) {
 
 // The recipient of each saved payment, editable. Left alone while one of its fields is being typed in.
 function renderReceiverEdits() {
-  const box = $("receiverEdits"), inv = state.previewInvoice;
-  if (!box?.contains || box.contains(document.activeElement)) return;
+  const box = $("receiverEdits"), inv = state.invoiceEdit ? null : state.previewInvoice;
+  if (!box?.contains) return;
+  if (state.invoiceEdit) { box.hidden = true; return; }
+  if (box.contains(document.activeElement)) return;
   const list = (inv && inv.payments) || [];
   box.hidden = !list.length;
   box.innerHTML = list.map((p, i) => `<label class="receiver-edit"><span>${esc(formatDateTime(p.timestamp))} · ${esc(money(p.amount, inv.currency))}</span><input type="text" maxlength="80" data-pay="${i}" placeholder="${esc(t("pay.receivedBy"))}" value="${esc(p.receivedBy || "")}"></label>`).join("");
@@ -4132,28 +4460,28 @@ function collectLaterText(item) {
 // so the live refresh treats it alike, but it shows no stock, no unit list and no "deliver later" box: it is not in the inventory.
 function customSaleRowHtml(item, label) {
   const name = item.name;
-  const locked = state.invoiceEdit && state.invoiceEdit.tracked ? " disabled" : "";   // a delivered invoice keeps its lines and quantities
   return `<tr data-id="${esc(item.lineId)}" data-type="custom">` +
     `<td class="sale-product"${label("col.product")}><div class="sale-name">${esc(name)}</div>` +
     (item.note ? `<div class="muted small custom-note">${esc(item.note)}</div>` : "") +
     `<div class="muted small custom-tag">${esc(t("sell.customNoStock"))}</div>` +
     `<div class="custom-row-actions"><button type="button" class="btn small" data-action="edit-custom" aria-label="${esc(t("sell.customEditAria", { name }))}">${esc(t("common.edit"))}</button></div>` +
     `<div class="error small" data-row-error></div></td>` +
-    `<td class="num sale-qty"${label("col.qty")}><div class="qty-cell"><input class="qty-input" type="number" min="0" step="any" value="${item.qty}" data-field="qty"${locked} aria-label="${esc(t("sell.qtyAria", { name }))}">` +
-    `<input class="unit-input" type="text" list="customUnitList" maxlength="${Validation.CUSTOM_UNIT_MAX}" value="${esc(item.unit)}" data-field="cunit"${locked} autocomplete="off" aria-label="${esc(t("sell.unitAria", { name }))}"></div>` +
+    `<td class="num sale-qty"${label("col.qty")}><div class="qty-cell"><input class="qty-input" type="number" min="0" step="any" value="${item.qty}" data-field="qty" aria-label="${esc(t("sell.qtyAria", { name }))}">` +
+    `<input class="unit-input" type="text" list="customUnitList" maxlength="${Validation.CUSTOM_UNIT_MAX}" value="${esc(item.unit)}" data-field="cunit" autocomplete="off" aria-label="${esc(t("sell.unitAria", { name }))}"></div>` +
     `<div class="muted small qty-note" data-qty-note></div></td>` +
     `<td class="num sale-price"${label("col.unitPrice")}><div class="price-cell"><input class="price-input" type="number" min="0" step="any" value="${item.unitPrice}" data-field="price" aria-label="${esc(t("sell.priceAria", { name, unit: linePriceUnit(item) }))}">` +
     `<span class="price-unit" data-price-unit>${esc(linePriceUnit(item))}</span></div>` +
     `<div class="muted small price-note" data-price-note></div></td>` +
     `<td class="num sale-total"${label("col.total")} data-line-total>${esc(money(Calc.calculateLineAmount(item)))}</td>` +
-    `<td class="num sale-remove"><button type="button" class="btn small danger" data-action="remove"${locked} aria-label="${esc(t("sell.removeAria", { name }))}">${esc(t("common.remove"))}</button></td>` +
+    `<td class="num sale-remove"><button type="button" class="btn small danger" data-action="remove" aria-label="${esc(t("sell.removeAria", { name }))}">${esc(t("common.remove"))}</button></td>` +
     `</tr>`;
 }
 
 function renderSale() {
   // In the app a new stock line starts as not delivered; stock leaves when goods are marked delivered.
-  if (document.body?.dataset?.newSales === "hold" && !state.invoiceEdit)
-    for (const i of state.sale.items) if (i.partial === undefined && !isCustomItem(i)) Object.assign(i, { partial: true, deliverNow: 0, deliverTouched: true });
+  // A line added while a saved invoice is corrected starts the same way; the saved lines keep what they delivered.
+  if (document.body?.dataset?.newSales === "hold")
+    for (const i of state.sale.items) if (i.partial === undefined && !i.orig && !isCustomItem(i)) Object.assign(i, { partial: true, deliverNow: 0, deliverTouched: true });
   return keepFocus(renderSaleNow);
 }
 
@@ -4172,22 +4500,23 @@ function renderSaleNow() {
       const name = item.orig ? invoiceItemLabel(item.orig) : p ? productLabel(p) : t("sell.deletedProduct");
       const whole = Calc.isWholeUnit(item.sellingUnit);
       const editing = Boolean(state.invoiceEdit);
-      const locked = editing && state.invoiceEdit.tracked ? " disabled" : "";   // a delivered invoice keeps its products and quantities
       // "Deliver only part now": the customer takes some of the line now and collects the rest later (see deliverNowQty).
       const partialToggle = editing ? "" : `<label class="check partial-toggle"><input type="checkbox" data-field="partial"${item.partial ? " checked" : ""} aria-label="${esc(t("sell.partialAria", { name }))}"><span>${esc(t("sell.partialLabel"))}</span></label>`;
-      const deliverCell = item.partial
-        ? `<div class="deliver-cell"><label class="muted small">${esc(t("sell.deliverNow"))}</label><input class="qty-input" type="number" min="0" step="${whole ? 1 : "any"}" value="${item.deliverNow}" data-field="deliver" aria-label="${esc(t("sell.deliverAria", { name }))}"><span class="muted small">${esc(unitLabel(item.sellingUnit, item.deliverNow))}</span></div>` +
+      // While a saved invoice is corrected every stock line shows what was delivered, and it can be changed.
+      const delivered = deliverNowQty(item);
+      const deliverCell = item.partial || editing
+        ? `<div class="deliver-cell"><label class="muted small">${esc(t(editing ? "edit.delivered" : "sell.deliverNow"))}</label><input class="qty-input" type="number" min="0" step="${whole ? 1 : "any"}" value="${delivered}" data-field="deliver" aria-label="${esc(t(editing ? "edit.deliveredAria" : "sell.deliverAria", { name }))}"><span class="muted small">${esc(unitLabel(item.sellingUnit, delivered))}</span></div>` +
           `<div class="small collect-later" data-collect-later>${esc(collectLaterText(item))}</div>`
         : "";
       return `<tr data-id="${esc(item.lineId)}">` +
         `<td class="sale-product"${label("col.product")}><div class="sale-name">${esc(name)}</div><div class="muted small">${esc(t("sell.available", { n: p ? stockLabel(stockShown(p)) : 0 }))}</div>${partialToggle}<div class="error small" data-row-error></div></td>` +
-        `<td class="num sale-qty"${label("col.qty")}><div class="qty-cell"><input class="qty-input" type="number" min="${whole ? 1 : 0}" step="${whole ? 1 : "any"}" value="${item.qty}" data-field="qty"${locked} aria-label="${esc(t("sell.qtyAria", { name }))}">` +
-        `<select class="unit-select" data-field="unit"${locked} aria-label="${esc(t("sell.unitAria", { name }))}">${unitOptions(item.sellingUnit, p)}</select></div><div class="muted small qty-note" data-qty-note>${esc(qtyNote(item))}</div>${deliverCell}</td>` +
+        `<td class="num sale-qty"${label("col.qty")}><div class="qty-cell"><input class="qty-input" type="number" min="${whole ? 1 : 0}" step="${whole ? 1 : "any"}" value="${item.qty}" data-field="qty" aria-label="${esc(t("sell.qtyAria", { name }))}">` +
+        `<select class="unit-select" data-field="unit" aria-label="${esc(t("sell.unitAria", { name }))}">${unitOptions(item.sellingUnit, p)}</select></div><div class="muted small qty-note" data-qty-note>${esc(qtyNote(item))}</div>${deliverCell}</td>` +
         `<td class="num sale-price"${label("col.unitPrice")}><div class="price-cell"><input class="price-input" type="number" min="0" step="any" value="${item.unitPrice}" data-field="price" aria-label="${esc(t("sell.priceAria", { name, unit: linePriceUnit(item) }))}">` +
         `<span class="price-unit" data-price-unit>${esc(linePriceUnit(item))}</span></div>` +
         `<div class="muted small price-note" data-price-note>${esc(priceNote(item))}</div></td>` +
         `<td class="num sale-total"${label("col.total")} data-line-total>${esc(money(Calc.calculateLineAmount(item)))}</td>` +
-        `<td class="num sale-remove"><button type="button" class="btn small danger" data-action="remove"${locked} aria-label="${esc(t("sell.removeAria", { name }))}">${esc(t("common.remove"))}</button></td>` +
+        `<td class="num sale-remove"><button type="button" class="btn small danger" data-action="remove" aria-label="${esc(t("sell.removeAria", { name }))}">${esc(t("common.remove"))}</button></td>` +
         `</tr>`;
     }).join("");
   }
@@ -4239,7 +4568,7 @@ function refreshLive() {
     const later = row.querySelector("[data-collect-later]");
     if (later) later.textContent = collectLaterText(item);
     const deliver = row.querySelector("input[data-field='deliver']");
-    if (deliver && document.activeElement !== deliver) deliver.value = item.deliverNow;   // follows the quantity and the stock
+    if (deliver && document.activeElement !== deliver) deliver.value = deliverNowQty(item);   // follows the quantity and the stock
   });
   renderTotals();
   schedulePreview();
@@ -4992,7 +5321,7 @@ function renderInvoicesNow() {
       action("pay", t("invoices.addPayment"), { attrs: pay.remaining <= 0 ? " disabled" : "" }) +
       (delivery.toCollect.length ? action("collect", t("invoices.collect")) : "") +
       action("print", t("invoices.print")) +
-      action("edit", t("invoices.edit"), cancelled ? { attrs: ` disabled title="${esc(t("edit.cancelledLocked", { number: inv.invoiceNumber }))}"` } : {}) +
+      action("edit", t("invoices.edit")) +
       action("delete", t("common.delete"), { cls: "danger" }) +
       `</div></td></tr>`;
   }, listKey, -1);
@@ -5968,7 +6297,6 @@ function updateCustomTotal() {
 function openCustomDialog(lineId) {
   const line = lineId ? findSaleItem(lineId) : null;
   if (lineId && !(line && isCustomItem(line))) return false;
-  if (!line && state.invoiceEdit && state.invoiceEdit.tracked) { showError("addError", t("edit.trackedLines")); return false; }
   customDialogLine = line ? line.lineId : null;
   customDialogReturnFocus = typeof document.activeElement !== "undefined" ? document.activeElement : null;
   $("customDialogTitle").textContent = t(line ? "custom.titleEdit" : "custom.title");
@@ -6251,7 +6579,6 @@ function bindEvents() {
   });
   $("addForm").addEventListener("submit", (e) => {
     e.preventDefault();
-    if (state.invoiceEdit && state.invoiceEdit.tracked) { showError("addError", t("edit.trackedLines")); return; }
     const result = addToSale(state.selectedId, $("addQty").value.trim(), $("addUnit").value);
     if (result.error) {
       showError("addError", result.error + (result.lowStock ? " " + t("sell.partialHint") : ""));
@@ -6291,7 +6618,7 @@ function bindEvents() {
       : field === "deliver" ? updateSaleDeliverNow(id, input.value.trim())
       : field === "cunit" ? updateCustomUnit(id, input.value)   // the unit of a custom line is free text
       : updateSalePrice(id, input.value.trim());
-    if (result.clamped) input.value = field === "deliver" ? findSaleItem(id).deliverNow : findSaleItem(id).qty;
+    if (result.clamped) input.value = field === "deliver" ? deliverNowQty(findSaleItem(id)) : findSaleItem(id).qty;
     // A quantity brought back to the stock: tell the person they can sell it all and let the customer collect the rest later.
     const hint = result.clamped && field === "qty" && !wasPartial ? " " + t("sell.partialHint") : "";
     row.querySelector("[data-row-error]").textContent = result.error ? result.error + hint : "";
@@ -6342,7 +6669,7 @@ function bindEvents() {
     const row = input.closest("tr");
     const item = findSaleItem(row.dataset.id);
     if (!item) return;
-    input.value = input.dataset.field === "qty" ? item.qty : input.dataset.field === "deliver" ? item.deliverNow : input.dataset.field === "cunit" ? item.unit : item.unitPrice;
+    input.value = input.dataset.field === "qty" ? item.qty : input.dataset.field === "deliver" ? deliverNowQty(item) : input.dataset.field === "cunit" ? item.unit : item.unitPrice;
     row.querySelector("[data-row-error]").textContent = "";
   });
   saleBody.addEventListener("click", (e) => {
@@ -6355,6 +6682,21 @@ function bindEvents() {
     state.previewInvoice = state.previewReturn = null;
     renderSale();
     renderInvoice();
+  });
+
+  // Payments and refunds of the invoice being corrected
+  $("editMoney").addEventListener("input", (e) => {
+    const { money: kind, row, moneyField } = e.target.dataset;
+    if (!kind || !state.invoiceEdit) return;
+    setEditMoney(kind, row, moneyField, e.target.value);
+    refreshLive();
+  });
+  $("editMoney").addEventListener("click", (e) => {
+    const add = e.target.closest("[data-money-add]");
+    const remove = e.target.closest("[data-money-remove]");
+    if (!state.invoiceEdit || (!add && !remove)) return;
+    if (add) addEditMoney(add.dataset.moneyAdd); else removeEditMoney(remove.dataset.moneyRemove, remove.dataset.row);
+    refreshLive();
   });
 
   // Customer, discount
@@ -6980,7 +7322,7 @@ if (globalThis.__INVOISY_TEST_EXPORTS__) {
     viewInvoice, clearSale, draftInvoice, refreshAfterLoad, renderInvoices, renderInvoice, refreshLive,
     getDebtUi: () => state.debtUi,
     selectProduct, renderSelected, purchaseInfo,
-    productSuggestions, renderProductSuggestions, useSuggestion, searchInvoices, setInvoiceSort, clearInvoiceFilters, invoiceView, planInvoiceEdit, applyInvoiceEdit, lineStockTaken, startEditInvoice, editDirty, editPlan, editPreviewInvoice, saleFromInvoice, endEdit,
+    productSuggestions, renderProductSuggestions, addEditMoney, setEditMoney, removeEditMoney, useSuggestion, searchInvoices, setInvoiceSort, clearInvoiceFilters, invoiceView, planInvoiceEdit, applyInvoiceEdit, lineStockTaken, startEditInvoice, editDirty, editPlan, editPreviewInvoice, saleFromInvoice, endEdit,
     saveInvoiceEdit, cancelInvoiceEdit, recordRefund, stockAvail, renderTotals, removeFromSale, getInvoiceEdit: () => state.invoiceEdit,
     addPhoneRow, removePhoneRow, setPhoneRow, saveBusinessSettings, fillSettingsForm, businessPhonesHtml,
     saleDoneAction, openSaleDoneDialog, getSaleDone: () => state.saleDone, printInvoice, choosePrintDocument, answerPrintDocument, onPrintShortcut, buildPrintPages,

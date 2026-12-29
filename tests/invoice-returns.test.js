@@ -260,7 +260,7 @@ test("the refund due appears on the Sell page summary, the pay box and the print
   assert.equal(ctx.app.field("refundForm").hidden, true);
 });
 
-test("carried-forward debt: the old invoice can't drop below what was paid plus what moved on; the new invoice's refund counts only its own purchase", async () => {
+test("carried-forward debt: an old invoice made cheaper lowers what was carried onto the newer one; the new invoice's refund counts only its own purchase", async () => {
   const ctx = await boot();
   const { api } = ctx;
   const tile = await addTile(ctx);
@@ -280,24 +280,29 @@ test("carried-forward debt: the old invoice can't drop below what was paid plus 
   assert.equal(api.paymentInfo(second).due, 10000);
   assert.equal(api.paymentInfo(second).remaining, 0);
 
-  // The old invoice: 4 boxes would be 8,000, but 4,000 was paid and 6,000 now sits on INV-000002.
-  const before = await snapshot(ctx);
+  // The old invoice: 4 boxes are 8,000 with 4,000 paid, so only 4,000 of the 6,000 carried to INV-000002 is still owed.
   openEdit(ctx, first);
   typeQty(api, 0, 4);
-  assert.match(api.editPlan().error || "", /./, "refused: more would be owed elsewhere than this invoice asks for");
+  assert.equal(api.editPlan().error, undefined);
   await api.saveInvoiceEdit();
-  assert.deepEqual(await snapshot(ctx), before, "nothing changed");
-  api.cancelInvoiceEdit();
+  assert.equal(api.getState().debtTransfers[0].amount, 4000);
+  assert.equal(invoiceById(api, second.id).carriedForward[0].amount, 4000);
+  assert.equal(api.paymentInfo(invoiceById(api, first.id)).remaining, 0);
+  assert.equal(api.paymentInfo(invoiceById(api, second.id)).refundDue, 2000, "10,000 paid for 8,000");
+  openEdit(ctx, invoiceById(api, first.id));
+  typeQty(api, 0, 5);
+  await api.saveInvoiceEdit();
+  assert.equal(api.paymentInfo(invoiceById(api, first.id)).remaining, 2000, "the extra box is owed on the old invoice");
 
   // The new invoice: returning one box lowers ITS purchase to 2,000; the 6,000 carried debt is not part of the refund.
   openEdit(ctx, second);
   typeQty(api, 0, 1);
   const plan = api.editPlan();
   assert.equal(plan.error, undefined, plan.error);
-  assert.equal(plan.refundDue, 2000, "10,000 paid - (2,000 purchase + 6,000 carried) = 2,000");
+  assert.equal(plan.refundDue, 4000, "10,000 paid - (2,000 purchase + 4,000 carried) = 4,000");
   await api.saveInvoiceEdit();
   assert.equal(stockOf(api, tile.id), 20 - 5 - 1, "5 sold on the first invoice, 1 net on the second");
-  assert.equal(api.paymentInfo(invoiceById(api, second.id)).refundDue, 2000);
+  assert.equal(api.paymentInfo(invoiceById(api, second.id)).refundDue, 4000);
   assert.equal(api.paymentInfo(invoiceById(api, second.id)).paid, 10000);
 });
 

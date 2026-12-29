@@ -21,10 +21,12 @@
        is stored anywhere: it is always  total - settlements (net of reversals).
      - Credit applied to an invoice is also written on that invoice (inv.credits[]),
        so its balance follows. It is never a payment: no cash moved.
-     - A saved return is never rewritten. It is either cancelled (stock and money are
-       reversed with their own dated records, and it stays in the list) or deleted
-       from the Invoices page, as an invoice is: removed with everything it did, leaving
-       one entry in settings.rollbackLog, saved in the same transaction.
+     - The app never rewrites a saved return by itself. It is cancelled (stock and money are
+       reversed with their own dated records, and it stays in the list), deleted from the
+       Invoices page (removed with everything it did, leaving one entry in
+       settings.rollbackLog), or CORRECTED by the administrator (revise): its old effects
+       are taken off and the corrected ones applied, once, in one transaction. Correcting an
+       invoice it came from corrects it too (syncInvoice).
    ========================================================================== */
 
 (function () {
@@ -485,6 +487,13 @@
         invoiceQty: goods.soldQty, invoiceNet: goods.net,
       };
     }
+    // A value typed while a saved return is corrected replaces the one worked out from the invoice.
+    if (line.value != null && String(line.value).trim() !== "") {
+      const value = Number(line.value);
+      if (!Number.isFinite(value) || value < 0) return fail("ret.err.price");
+      item = { ...item, value: money2(value), valueOverridden: true };
+    }
+
     const restock = Boolean(product) && base.restock;
     return {
       item: { ...item, restock, stockRestored: restock ? stock : 0, stockUnit: product ? product.stockUnit || null : null },
@@ -494,7 +503,7 @@
 
   // Works a draft out WITHOUT changing anything: values, who is owed what, and every problem.
   //   draft = { id, customer, identity, lines, cash, allocations: { invoiceId: typed }, note }
-  function plan(data, draft) {
+  function plan(data, draft, options = {}) {
     const errors = [];
     const warnings = [];
     const items = [];
@@ -520,9 +529,10 @@
       const keys = V.customerKeys(i.customer);
       return keys.length ? !mine.has(i.id) && !keys.some((k) => named.includes(k)) : sources.length > 1;
     });
-    if (foreign) errors.push(t("ret.err.mixedCustomers"));
+    // `sync` = the return follows a corrected invoice: what was already agreed with the customer is not asked about again.
+    if (foreign && !options.sync) errors.push(t("ret.err.mixedCustomers"));
     const manual = items.filter((i) => i.source === "manual");
-    if (manual.length && !String(draft.note || "").trim()) errors.push(t("ret.err.explain"));
+    if (manual.length && !String(draft.note || "").trim() && !options.sync) errors.push(t("ret.err.explain"));
 
     const related = relatedTo(data, group, sourceIds);
     const targets = openInvoices(related.invoices, data.debtTransfers);
@@ -551,10 +561,11 @@
     const credit = money2(total - (cash || 0) - applied);
     if (credit < -EPS) errors.push(t("ret.err.overSettled"));
     // Cash can only go back out of money that came in.
-    if (cash > limit + EPS) errors.push(t("ret.err.cashLimit", { max: moneyText(limit) }));
+    // Cash already recorded on a return being corrected (keepCash) stays allowed; only more than before is checked.
+    if (cash > Math.max(limit, num(options.keepCash)) + EPS) errors.push(t("ret.err.cashLimit", { max: moneyText(limit) }));
     const owes = sum(targets, (x) => x.remaining);
     if (cash > 0 && owes - applied > EPS) warnings.push(t("ret.warn.stillOwes", { amount: moneyText(money2(owes - applied)) }));
-    if (credit > EPS && !V.customerKeys(draft.customer).length) errors.push(t("ret.err.creditNeedsName"));
+    if (credit > EPS && !V.customerKeys(draft.customer).length && !options.sync) errors.push(t("ret.err.creditNeedsName"));
     if (total <= 0 && items.length) errors.push(t("ret.err.zero"));
     return { items, rows, total, cash: cash || 0, allocations, applied, credit: Math.max(0, credit), cashLimit: limit, targets, group, errors, warnings };
   }
@@ -596,6 +607,176 @@
     d.returns.push(record);
     d.counter = sequence(number);
     return { record };
+  }
+
+  /* ---------- Correcting a saved return (administrator) ---------- */
+
+  // The data as if one saved return had never been made: the goods it put back are off the shelf again and its credit is off
+  // the invoices. A copy (only what differs is new); nothing is changed.
+  function without(data, returnId) {
+    const ret = (data.returns || []).find((r) => r.id === returnId);
+    if (!ret) return data;
+    const restocked = new Map();
+    if (isPosted(ret)) for (const item of ret.items) if (item.stockRestored > 0) restocked.set(item.productId, clean((restocked.get(item.productId) || 0) + item.stockRestored));
+    return {
+      ...data,
+      products: data.products.map((p) => (restocked.has(p.id) ? { ...p, stock: clean(num(p.stock) - restocked.get(p.id)) } : p)),
+      invoices: data.invoices.map((inv) => (V.creditsOf(inv).some((c) => c.returnId === returnId) ? { ...inv, credits: inv.credits.filter((c) => c.returnId !== returnId) } : inv)),
+      returns: data.returns.filter((r) => r.id !== returnId),
+    };
+  }
+
+  // Saves the corrected return `draft` over the saved one, on the data copy `d`. The number and date stay. Stock moves by the
+  // difference only (old effect off, new effect on, saved as one figure), and money that did not change keeps its own record, so
+  // nothing is processed twice. A cancelled return that is corrected is in force again. { record, correction } or { error }.
+  function revise(d, returnId, draft, options = {}) {
+    const index = (d.returns || []).findIndex((r) => r.id === returnId);
+    if (index < 0) return { error: t("ret.err.gone") };
+    const ret = d.returns[index];
+    if (draft.base && !V.sameValue(draft.base, ret)) return { error: t("edit.changedElsewhere") };
+    const at = options.now || new Date().toISOString();
+    const oldCash = money2(settledBy(ret, "cash"));
+    const base = without(d, returnId);
+    const p = plan(base, draft, { keepCash: oldCash, sync: options.sync });
+    if (p.errors.length) return { error: p.errors[0] };
+
+    // A line nothing changed keeps its value to the cent, whatever other returns were made in between.
+    const items = p.items.map((item) => {
+      const old = ret.items.find((o) => o.id === item.id);
+      const same = old && !old.valueOverridden && !item.valueOverridden && old.invoiceQty === item.invoiceQty && old.invoiceNet === item.invoiceNet &&
+        old.key === item.key && old.qty === item.qty && old.unit === item.unit && old.originalPrice === item.originalPrice;
+      return same ? { ...item, value: old.value } : item;
+    });
+    const total = sum(items, (i) => i.value);
+
+    const settlements = ret.settlements.filter((s) => s.invoiceDeleted);
+    const credits = new Map();   // invoice id -> credit entries of this return
+    const cashRecords = ret.settlements.filter((s) => s.type === "cash");
+    if (Math.abs(p.cash - oldCash) < EPS) settlements.push(...cashRecords);
+    else if (p.cash > 0) settlements.push({ id: uid(), type: "cash", amount: p.cash, at: cashRecords.length ? cashRecords[0].at : at });
+    for (const a of p.allocations) {
+      const olds = ret.settlements.filter((s) => s.type === "invoice" && s.invoiceId === a.invoiceId && !s.invoiceDeleted);
+      const invoice = d.invoices.find((i) => i.id === a.invoiceId);
+      if (olds.length && Math.abs(sum(olds, netOf) - a.amount) < EPS) {
+        settlements.push(...olds);
+        credits.set(a.invoiceId, V.creditsOf(invoice).filter((c) => c.returnId === returnId));
+      } else {
+        const id = uid();
+        const when = olds.length ? olds[0].at : at;
+        settlements.push({ id, type: "invoice", amount: a.amount, at: when, invoiceId: a.invoiceId, invoiceNumber: a.invoiceNumber });
+        credits.set(a.invoiceId, [{ id, returnId, returnNumber: ret.returnNumber, amount: a.amount, timestamp: when }]);
+      }
+    }
+    const customer = {
+      name: String(draft.customer.name || "").trim(), phone: String(draft.customer.phone || "").trim(), address: String(draft.customer.address || "").trim(),
+      ...(p.group && p.group.ids[0] ? { id: p.group.ids[0] } : ret.customer.id ? { id: ret.customer.id } : {}),
+    };
+    const record = {
+      ...ret, status: "posted", customer, items, total, settlements, note: String(draft.note || "").trim(),
+      edits: [...(ret.edits || []), { at, totalBefore: ret.total, totalAfter: total, cashBefore: oldCash, cashAfter: p.cash,
+        itemsBefore: ret.items.map((i) => ({ name: i.name, qty: i.qty, unit: i.unit, value: i.value })), ...(ret.cancellation ? { reinstated: ret.cancellation } : {}) }],
+    };
+    delete record.cancellation;
+    if (settledBy(record) > total + EPS) return { error: t("ret.err.overSettled") };
+
+    const stock = new Map(base.products.map((x) => [x.id, num(x.stock)]));
+    for (const item of items) if (item.stockRestored > 0) stock.set(item.productId, clean(stock.get(item.productId) + item.stockRestored));
+    for (const product of d.products) {
+      const next = stock.get(product.id);
+      if (next === num(product.stock)) continue;
+      if (next < -QEPS) return { error: t("ret.err.cancelStock", { name: [product.name, product.tileSize].filter(Boolean).join(" ") }) };
+      product.stock = Math.max(0, next);
+    }
+    d.invoices.forEach((inv, i) => {
+      const own = credits.get(inv.id) || [];
+      if (!own.length && !V.creditsOf(inv).some((c) => c.returnId === returnId)) return;
+      const next = V.creditsOf(inv).filter((c) => c.returnId !== returnId).concat(own);
+      if (!V.sameValue(next, V.creditsOf(inv))) d.invoices[i] = { ...inv, credits: next };
+    });
+    d.returns[index] = record;
+    const broken = problems(d.invoices, d.returns);
+    if (broken.length) return { error: broken[0] };
+    return { record, correction: true };
+  }
+
+  // An invoice was corrected (`before` -> `after`, already in `d`): the returns made from it follow, on the data copy `d`.
+  // `keys` says which key a returned line has now. A return is only touched when what it relies on changed: its line's price or
+  // share of the discount, or fewer goods than it brought back. { changes: [{ id, number, before, after | null }] } or { error }.
+  function syncInvoice(d, before, after, keys, at) {
+    const changes = [];
+    const oldGoods = invoiceGoods(before);
+    const newGoods = invoiceGoods(after);
+    const nowKey = (key) => (newGoods.has(key) ? key : keys.get(key) || key);
+    for (const id of postedFor(d.returns, after.id).map((r) => r.id)) {
+      const ret = d.returns.find((r) => r.id === id);
+      const taken = new Map();   // key -> quantity (in the unit sold) the lines of this return take, so far
+      const others = returnedFrom(d.returns.filter((r) => r.id !== id), after.id);
+      const mine = returnedFrom([ret], after.id);
+      const affected = ret.items.some((item) => {
+        if (item.invoiceId !== after.id) return false;
+        const key = nowKey(item.key);
+        const was = oldGoods.get(item.key);
+        const is = newGoods.get(key);
+        if (!is || key !== item.key || is.soldQty < item.invoiceQty - QEPS) return true;
+        if (was && Math.abs(is.net / is.soldQty - was.net / was.soldQty) * item.soldQty > EPS) return true;
+        return is.deliveredQty + QEPS < mine.get(item.key).qty + ((others.get(key) || {}).qty || 0);
+      });
+      if (!affected) continue;
+
+      const lines = [];
+      for (const item of ret.items) {
+        const line = { lineId: item.id, source: item.source, invoiceId: item.invoiceId, key: item.key, productId: item.productId, name: item.name,
+          qty: item.qty, unit: item.unit, restock: item.restock, value: item.valueOverridden ? item.value : "", ...(item.source === "manual" ? { price: item.originalPrice } : {}) };
+        if (item.source !== "invoice" || item.invoiceId !== after.id) { lines.push(line); continue; }
+        line.key = nowKey(item.key);
+        const goods = newGoods.get(line.key);
+        if (!goods) continue;   // the goods are no longer on the invoice
+        const was = oldGoods.get(item.key);
+        if (goods.unit !== item.soldUnit) {
+          const qty = was && was.soldQty > 0 ? (item.soldQty * goods.soldQty) / was.soldQty : item.soldQty;
+          line.unit = goods.unit;
+          line.qty = Calc.isWholeUnit(goods.unit) ? Math.floor(qty + QEPS) : clean(qty);
+        }
+        const perBox = line.unit === goods.unit ? 1 : piecesPerBox(goods);
+        if (!perBox) { line.unit = goods.unit; }
+        const factor = line.unit === goods.unit ? 1 : perBox;
+        const free = Math.max(0, goods.deliveredQty - ((others.get(line.key) || {}).qty || 0) - (taken.get(line.key) || 0));
+        if (line.qty / factor > free + QEPS) line.qty = Calc.isWholeUnit(line.unit) ? Math.floor(free * factor + QEPS) : clean(free * factor);
+        if (!(line.qty > 0)) continue;
+        taken.set(line.key, clean((taken.get(line.key) || 0) + line.qty / factor));
+        if (item.valueOverridden) line.value = money2((item.value * (line.qty / factor)) / item.soldQty);
+        lines.push(line);
+      }
+      if (!lines.length) {
+        const removed = remove(d, id);
+        if (removed.error) return { error: removed.error };
+        changes.push({ id, number: ret.returnNumber, before: ret.total, after: null });
+        continue;
+      }
+      const cash = money2(settledBy(ret, "cash"));
+      const draft = { customer: ret.customer, lines, cash: 0, allocations: {}, note: ret.note };
+      const value = plan(without(d, id), draft, { sync: true });
+      if (value.errors.length) return { error: value.errors[0] };
+      // Cash that was handed over is a fact: it is never rewritten behind the person's back.
+      if (cash > value.total + EPS) return { error: t("ret.err.syncCash", { number: ret.returnNumber, cash: moneyText(cash), total: moneyText(value.total) }) };
+      // Credit given on invoices shrinks to what the return is now worth (and what each invoice still owes).
+      let left = money2(value.total - cash);
+      for (const s of ret.settlements) {
+        if (s.type !== "invoice" || s.invoiceDeleted) continue;
+        const target = value.targets.find((x) => x.invoice.id === s.invoiceId);
+        const amount = money2(Math.min(netOf(s), left, target ? target.remaining : 0));
+        if (!(amount > 0)) continue;
+        draft.allocations[s.invoiceId] = money2((draft.allocations[s.invoiceId] || 0) + amount);
+        left = money2(left - amount);
+      }
+      draft.cash = cash;
+      const revised = revise(d, id, draft, { sync: true, now: at });
+      if (revised.error) return { error: revised.error };
+      // Listed for the person only when its figures move (otherwise only its note of the invoice was brought up to date).
+      const moved = revised.record.total !== ret.total || !V.sameValue(revised.record.items.map((i) => [i.qty, i.unit]), ret.items.map((i) => [i.qty, i.unit]));
+      if (moved) changes.push({ id, number: ret.returnNumber, before: ret.total, after: revised.record.total });
+    }
+    return { changes };
   }
 
   // Reverses a return: the goods leave stock again, applied credit comes off the invoices, cash is recorded as received back.
@@ -776,7 +957,7 @@
     return out;
   }
 
-  // A saved return is a fixed record. Later it can only be cancelled and gain settlements and reversals.
+  // Outside a correction a saved return is a fixed record: it can only be cancelled and gain settlements and reversals.
   function historyProblem(stored, next) {
     const fixed = ["returnNumber", "legacyNumber", "date", "customer", "items", "total", "note"].every((k) => V.sameValue(stored[k], next[k]));
     const grows = (a, b) => (b || []).length >= (a || []).length && (a || []).every((x, i) => V.sameValue(x, b[i]));
@@ -790,7 +971,7 @@
 
   globalThis.Returns = {
     highestNumber, nextNumber, unifyNumbers, isLegacy, settle, settlementOptions, account, history, methodOf, stateOf, isPosted, available, settledBy, stockTaken, lineKey, lineNets, invoiceGoods, returnedFrom,
-    returnable, postedFor, valueFor, returnUnits, piecesPerBox, directory, confirmedGroup, cashLimit,
+    returnable, postedFor, without, revise, syncInvoice, valueFor, returnUnits, piecesPerBox, directory, confirmedGroup, cashLimit,
     applyCredit, releaseCredit, plan, apply, cancel, planDelete, deleteSignature, remove, lookalike, stockMovements, recordProblem, problems, historyProblem,
   };
 })();

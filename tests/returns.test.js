@@ -246,21 +246,22 @@ test("a write that fails half way saves nothing; the retry saves it all", async 
   assert.equal(info(w, debt).remaining, 0);
 });
 
-test("an invoice with a return can't be deleted, reduced or made cheaper; it can grow", async () => {
+test("an invoice with a return can't be deleted; it can be corrected while the cash already handed back still fits", async () => {
   const w = await start();
   const inv = await sell(w, 10, { paid: "20000" });
   const ret = await must(w, draft([line(w, inv, 3)], { cash: "6000" }));
   assert.ok(w.api.planInvoiceRollback(w.api.getState(), inv.id).error);
-  for (const change of [(s) => { s.items[0].qty = 7; }, (s) => { s.items[0].unitPrice = 1500; }, (s) => { s.discountType = "percent"; s.discountValue = "50"; }]) {
+  // 6,000 in cash was handed back: a correction that makes the goods worth less than that is refused until the return is corrected.
+  for (const change of [(s) => { s.items[0].unitPrice = 1500; }, (s) => { s.discountType = "percent"; s.discountValue = "50"; }]) {
     change(openEdit(w.ctx, invoiceById(w.api, inv.id)));
-    assert.ok(w.api.editPlan().error);
+    assert.match(w.api.editPlan().error, /cash/);
     w.api.endEdit();
   }
   await setQty(w.ctx, invoiceById(w.api, inv.id), 12);
   assert.equal(invoiceById(w.api, inv.id).items[0].qty, 12);
-  await cancel(w, ret);
   await setQty(w.ctx, invoiceById(w.api, inv.id), 7);
   assert.equal(invoiceById(w.api, inv.id).items[0].qty, 7);
+  await cancel(w, ret);
 });
 
 test("editing an invoice paid with credit gives the excess back to credit, not as cash", async () => {

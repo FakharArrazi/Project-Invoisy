@@ -81,6 +81,7 @@ const DocumentsUI = (() => {
       action("view-return", t("invoices.view")) +
       action("settle-return", t("ret.settleAction"), left > 0 ? "" : " disabled") +
       action("print-return", t("invoices.print")) +
+      action("edit-return", t("invoices.edit")) +
       action("delete", t("common.delete"), "", " danger") +
       `</div></td></tr>`;
   }
@@ -145,6 +146,7 @@ const DocumentsUI = (() => {
     if (action === "view-return") ReturnsUI.view(id);
     else if (action === "settle-return") { ReturnsUI.view(id); const field = $("returnCash"); if (field) field.focus(); }
     else if (action === "print-return") ReturnsUI.printSaved(id);
+    else if (action === "edit-return") ReturnsUI.edit(id);
     else if (action === "delete" && state.returns.some((r) => r.id === id)) deleteReturn(id);
     else return false;
     return true;

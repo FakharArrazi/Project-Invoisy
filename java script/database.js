@@ -698,11 +698,16 @@
       // A worker is never deleted (the history of what the shop paid and advanced can not be lost): it is set inactive.
       if ((workerChanges.remove || []).length) throw invalid([t("db.cannotDeleteWorker")]);
 
+      // The administrator correcting an invoice or a return says so (commitOptions.correction): recorded history may then be
+      // rewritten. Every other write (a sale, a payment, a collection, a settlement) is held to the rules below. This is the one
+      // place where a role could later be required. The totals, debt and return checks further down apply to every write.
+      const correction = commitOptions.correction === true;
+
       // While an invoice STAYS, its delivery log (goods handed over in several steps) only ever grows, an invoice can not
       // become "partly delivered" after it was sold, and a cancelled sale saved by an earlier version can not be changed back,
       // cancelled or refunded a second time. Removing an invoice is the administrator's rollback (script.js, rollbackInvoice):
       // the invoice, its stock and its refund record are one change, so the database accepts it for every invoice.
-      for (const inv of invoiceChanges.put || []) {
+      for (const inv of correction ? [] : invoiceChanges.put || []) {
         const stored = await req(invoices.get(inv.id));
         const why = stored && (V.deliveryHistoryProblem(stored, inv) || V.cancellationHistoryProblem(stored, inv));
         if (why) throw invalid([`Invoice "${inv.invoiceNumber}" ${why}.`]);
@@ -719,7 +724,7 @@
       }
       for (const r of returnChanges.put || []) {
         const stored = await req(returnStore.get(r.id));
-        if (stored && R().historyProblem(stored, r)) throw invalid([t("ret.problem.record", { number: r.returnNumber })]);
+        if (!correction && stored && R().historyProblem(stored, r)) throw invalid([t("ret.problem.record", { number: r.returnNumber })]);
       }
 
       for (const id of productChanges.remove || []) products.delete(id);

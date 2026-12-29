@@ -105,6 +105,7 @@ function loadApp(options) {
     revoked,
     confirms,
     indexedDB: context.indexedDB,
+    page: context.document,   // the stand-in page, so a test can set what index.html says (such as data-new-sales)
     // The css variables the app has set on the page (for example --logo-w).
     documentStyle: () => context.document.documentElement.style,
     // The text of the n-th (or last) downloaded file.

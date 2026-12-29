@@ -560,7 +560,7 @@ test("F: custom lines on an invoice delivered in steps: never 'to collect', neve
   assert.match(ctx.app.field("delBody").innerHTML, /Everton Grey/);
 });
 
-test("F: on an invoice delivered in steps a custom price can be corrected, but not its quantity, and no custom line can be added", async () => {
+test("F: on an invoice delivered in steps a custom line's price and quantity can be corrected and another added, stock untouched", async () => {
   const ctx = await boot();
   const { api } = ctx;
   const tile = await addTile(ctx, { stock: 10 });
@@ -575,8 +575,6 @@ test("F: on an invoice delivered in steps a custom price can be corrected, but n
   const before = await productsOf(ctx);
 
   openEdit(ctx, inv);
-  assert.match(api.addCustomToSale(JACKET).error, /delivery record/);
-  assert.equal(api.openCustomDialog(), false);
   typePrice(api, 1, "4500");
   assert.equal(api.editPlan().error, undefined);
   await api.saveInvoiceEdit();
@@ -588,8 +586,14 @@ test("F: on an invoice delivered in steps a custom price can be corrected, but n
 
   openEdit(ctx, saved);
   assert.equal(typeQty(api, 1, "2").error, undefined);
-  assert.ok(api.editPlan().error, "the quantity of a delivered invoice's line is a record");
-  api.cancelInvoiceEdit();
+  assert.equal(api.addCustomToSale(JACKET).error, undefined);
+  assert.equal(api.editPlan().error, undefined);
+  await api.saveInvoiceEdit();
+  const corrected = invoiceById(api, inv.id);
+  assert.equal(corrected.items[1].qty, 2);
+  assert.equal(corrected.items.length, 3);
+  same(await productsOf(ctx), before);
+  assert.equal(V.invoiceProblem(corrected), "");
 });
 
 /* ==========================================================================

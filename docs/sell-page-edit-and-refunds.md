@@ -1,5 +1,7 @@
 # Editing an invoice on the Sell page, and refunds
 
+> **Changed:** the administrator can now correct delivered, returned, cancelled and paid records. See `admin-corrections.md`.
+
 > **Changed:** removing every product no longer *cancels* the sale and keeps the invoice. It now **deletes the invoice and
 > reverses the sale**, exactly like the Delete button: see `invoice-rollback.md`. The "Complete cancellation and refund" section
 > below describes what earlier versions did; invoices they cancelled are still read, shown and can now be deleted.

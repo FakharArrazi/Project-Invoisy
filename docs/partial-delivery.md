@@ -1,5 +1,7 @@
 # Partial delivery (paid now, collected later)
 
+> **Changed:** the administrator can now correct delivered, returned, cancelled and paid records. See `admin-corrections.md`.
+
 Payment and delivery are two separate things. A customer can pay for 15 boxes while the warehouse has only 10: they take
 10 now and collect the other 5 later. The invoice keeps asking for 15 boxes and 15,000 DA, and is paid in full; what is
 left to collect is tracked apart from the money.
