@@ -186,3 +186,11 @@ html[dir="rtl"] .inv-zoom-pages { direction: rtl; }
 .edit-money-row input { width: 100%; min-width: 0; }
 .edit-money-row button { justify-self: end; grid-column: 2; }
 .edit-money-row input[data-money-field="receivedBy"] + button { grid-column: auto; }
+
+/* The enlarged preview on a narrow screen: the title gives way to the buttons, which may take a second row. */
+.inv-zoom-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inv-zoom-page { min-width: 40px; text-align: center; font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+@media (max-width: 560px) {
+  .inv-zoom-bar { flex-wrap: wrap; justify-content: center; row-gap: 6px; }
+  .inv-zoom-tools { flex-wrap: wrap; justify-content: center; }
+}

@@ -90,7 +90,7 @@ with sync_playwright() as p:
     check(page.input_value(f"{row} .price-input") == "1000", "a new sale starts at the saved price again")
 
     page.click('.nav-btn[data-view="invoices"]')
-    page.click("#invoiceBody tr >> text=View")
+    page.click("#invoiceBody tr [data-action='pay'] >> nth=0")
     saved = text(page, "#invoice")
     check("13,104" in saved and "1,872" in saved and "/ Box" in saved, "saved invoice shows the total charged: 7 boxes = 10.08 m² x 1,300 = 13,104 (the unit was changed on the line, so the 10 m² typed no longer applies)")
     check(not errors, "no console or page errors: " + "; ".join(errors))

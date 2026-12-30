@@ -374,13 +374,13 @@ test("declining the offer restores nothing and never overwrites the newer backup
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("Save as PDF is only offered by the desktop application and the Print button is unchanged", async () => {
+test("Save is offered in the desktop application and in a browser, and the Print button is unchanged", async () => {
   const dir = tmp();
   try {
     const app = await startPage(makeDesktop(dir));
-    assert.equal(typeof app.api.saveInvoicePdf, "function");
+    assert.equal(typeof app.api.exportInvoice, "function");
     const browser = loadApp({ globals: { window: { print() {}, addEventListener() {} } } });
     await browser.start();
-    assert.equal(browser.api.saveInvoicePdf(), undefined, "no PDF button logic runs in a browser");
+    assert.equal(typeof browser.api.exportInvoice, "function");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

@@ -235,6 +235,15 @@ I18n.register("ar", "العربية", {
 
   // ----- Invoice preview and the printed invoice -----
   "preview.aria": "معاينة الفاتورة",
+  "export.button": "حفظ بصيغة PDF أو PNG",
+  "export.title": "ما الوثيقة التي تريد حفظها؟",
+  "export.format": "صيغة الملف",
+  "export.save": "حفظ",
+  "export.saved": "تم حفظ {name}",
+  "export.failed": "تعذّر حفظ الملف: {error}",
+  "invoices.payments": "الدفعات",
+  "zoom.prevPage": "الصفحة السابقة",
+  "zoom.nextPage": "الصفحة التالية",
   "preview.back": "العودة إلى عملية البيع الحالية",
   "preview.print": "طباعة / PDF",
   "preview.saved": "فاتورة محفوظة",
@@ -2056,9 +2065,7 @@ I18n.register("ar", "العربية", {
   "desktop.confirmRestore": "استعادة هذه النسخة الاحتياطية ستستبدل كل البيانات في Invoisy على هذا الكمبيوتر.\n\nسيتم استبدال المنتجات والمخزون والفواتير والمدفوعات والموردين والمشتريات ومدفوعات الموردين والملفات المرفقة والإعدادات.\n\nالنسخة الاحتياطية: {backup} (أُنشئت في {made})\nالحالي: {current}\n\nتُحفظ أولًا نسخة أمان من البيانات الحالية في مجلد النسخ الاحتياطي لـ Invoisy. أرقام الفواتير لا تعود إلى الوراء: الرقم التالي سيكون {next}.{notes}\n\nمتابعة؟",
   "desktop.restoreFound": "قاعدة بيانات Invoisy فارغة، لكن تم العثور على نسخة احتياطية تلقائية في مجلد النسخ الاحتياطي على هذا الكمبيوتر.",
   "desktop.leaveConfirm": "هناك عمل على الشاشة لم يُحفظ بعد. هل تريد إغلاق Invoisy على أي حال؟",
-  "desktop.savePdf": "حفظ بصيغة PDF",
   "desktop.pdfSaved": "تم حفظ ملف PDF.",
-  "desktop.pdfFailed": "تعذّر حفظ ملف PDF. {error}",
 
   "sup.standing.good": "علاقة جيدة",
   "sup.standing.attention": "يحتاج إلى متابعة",

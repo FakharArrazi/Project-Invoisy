@@ -211,3 +211,28 @@
   .table.stack .icon-btn:not(.standing) { width: auto; gap: 5px; padding: 0 9px; font: inherit; font-size: 12px; }
   .table.stack tbody tr[data-card] td[data-part="actions"] { grid-column: 1 / -1; }
 }
+
+/* ---------- The bar above the invoice preview: one row of icon buttons that always fits ---------- */
+@media screen {
+  .preview-bar { min-width: 0; gap: 8px; }
+  .preview-bar #previewStatus { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .preview-buttons { flex: none; gap: 6px; }
+  .preview-bar .btn.tool-btn, .preview-bar .back-btn { flex: none; position: relative; width: var(--control-h); min-width: 0; height: var(--control-h); padding: 0; }
+  .preview-bar .back-btn { justify-content: center; margin: 0; }
+  .preview-bar [hidden] { display: none !important; }
+  .tool-icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .tool-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  html[dir="rtl"] .tool-icon.dir-arrow { transform: scaleX(-1); }
+  /* A grid column as narrow as its screen, whatever it holds: nothing in the preview can push the page sideways. */
+  .preview-panel { min-width: 0; }
+}
+
+/* Pages drawn for a PDF or PNG file: at their real size, off screen (not hidden, or they would be drawn empty). */
+@media screen { .export-pages { position: absolute; left: -10000px; top: 0; } }
+@media print { .export-pages { display: none !important; } }
+.export-format { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin: 12px 0 0; padding: 0; border: 0; }
+.export-format[hidden] { display: none; }
+.export-format legend { float: left; margin-inline-end: 6px; padding: 0; font-weight: 600; }
+html[dir="rtl"] .export-format legend { float: right; }
+.export-format label { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-weight: 500; cursor: pointer; }
+.export-format input { width: auto; margin: 0; }

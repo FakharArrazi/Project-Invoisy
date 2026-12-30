@@ -220,7 +220,7 @@ try:
         page.wait_for_timeout(100)
         check(page.locator("#invoiceBody tr").count() == 0, "a filter that matches nothing shows nothing")
         page.fill("#invoiceFilter", "")
-        page.locator('#invoiceBody [data-action="view"]').first.click()
+        page.locator('#invoiceBody [data-action="pay"]').first.click()
         page.fill("#payAmount", "30")
         page.click("#payBtn")
         check(eventually(lambda: page.evaluate("document.getElementById('payAmount').value === ''")), "a partial payment is recorded; the invoice stays open in the preview")

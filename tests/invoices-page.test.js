@@ -90,14 +90,15 @@ test("A: every invoice is listed once, newest first, with its figures and its si
 
   // The same actions as before, each one naming its invoice.
   for (const number of ["INV-000001", "INV-000002", "INV-000003"]) {
-    for (const [action, label] of [["view", "View"], ["pay", "Add Payment"], ["print", "Print"], ["edit", "Edit"], ["delete", "Delete"]]) {
+    const payments = number === "INV-000003" ? "Payments" : "Add Payment";   // the third is paid
+    for (const [action, label] of [["view", "View"], ["pay", payments], ["print", "Print"], ["edit", "Edit"], ["delete", "Delete"]]) {
       assert.ok(html.includes(`aria-label="${label} ${number}"`), `${label} ${number}`);
       assert.ok(html.includes(`data-action="${action}"`));
     }
   }
   assert.equal((html.match(/data-action="delete"/g) || []).length, 3, "every invoice has a Delete button");
-  // A paid invoice has nothing left to pay: its payment button is off, as before.
-  assert.match(html, /data-action="pay" disabled aria-label="Add Payment INV-000003"/);
+  // A paid invoice has nothing left to pay, but its payments can still be opened (receiver names, refunds).
+  assert.match(html, /data-action="pay" aria-label="Payments INV-000003"/);
 });
 
 test("A: with no invoice the page says so and shows no table", async () => {

@@ -40,9 +40,9 @@ def add_line(page, search, qty, unit):
 
 def sell_preview(page):
     """The live invoice preview as a person sees it. It is shown on the Sell page only, and a saved invoice gets there through
-    Invoices -> View (opening the Sell page by itself shows the sale being prepared). Comes back to Settings afterwards."""
+    Invoices -> Payments (opening the Sell page by itself shows the sale being prepared). Comes back to Settings afterwards."""
     page.click('.nav-btn[data-view="invoices"]')
-    page.click("#invoiceBody tr >> text=View")
+    page.click("#invoiceBody tr [data-action='pay'] >> nth=0")
     page.wait_for_selector("#invoice .grand", state="visible")
     shown = {"text": page.inner_text("#invoice"), "grand": page.inner_text("#invoice .grand td:last-child").strip(), "visible": page.is_visible("#invoice")}
     page.click('.nav-btn[data-view="settings"]')
@@ -166,7 +166,7 @@ with sync_playwright() as p:
     page.wait_for_function("document.getElementById('dataState').textContent === 'Ready'", timeout=10000)
     check(page.is_checked("#currencyUnitCentimes"), "after a reload Centimes is still selected")
     page.click('.nav-btn[data-view="invoices"]')
-    page.click("#invoiceBody tr >> text=View")
+    page.click("#invoiceBody tr [data-action='pay'] >> nth=0")
     check("CT" in text(page, "#invoice") and digits(text(page, "#invoice .grand td:last-child")) == total_da * 100, "and a saved invoice opens in centimes")
 
     # --- Printed pages, A4 and A5: the same amounts as the preview, nothing overlapping ---

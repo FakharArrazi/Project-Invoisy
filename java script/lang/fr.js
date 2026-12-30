@@ -236,6 +236,15 @@
 
     // ----- Invoice preview and the printed invoice -----
     "preview.aria": "Aperçu de la facture",
+    "export.button": "Enregistrer en PDF ou PNG",
+    "export.title": "Quel document voulez-vous enregistrer ?",
+    "export.format": "Format du fichier",
+    "export.save": "Enregistrer",
+    "export.saved": "{name} enregistré",
+    "export.failed": "Le fichier n’a pas pu être enregistré : {error}",
+    "invoices.payments": "Paiements",
+    "zoom.prevPage": "Page précédente",
+    "zoom.nextPage": "Page suivante",
     "preview.back": "Retour à la vente en cours",
     "preview.print": "Imprimer / PDF",
     "preview.saved": "Facture enregistrée",
@@ -2009,9 +2018,7 @@
     "desktop.confirmRestore": "Restaurer cette sauvegarde va REMPLACER toutes les données d'Invoisy sur cet ordinateur.\n\nLes produits, le stock, les factures, les paiements, les fournisseurs, les achats, les paiements fournisseurs, les fichiers joints et les paramètres seront remplacés.\n\nSauvegarde : {backup} (faite le {made})\nActuel : {current}\n\nUne copie de sécurité des données actuelles est d'abord enregistrée dans le dossier de sauvegarde d'Invoisy. Les numéros de facture ne reculent jamais : le prochain sera {next}.{notes}\n\nContinuer ?",
     "desktop.restoreFound": "La base d'Invoisy est vide, mais une sauvegarde automatique a été trouvée dans le dossier de sauvegarde de cet ordinateur.",
     "desktop.leaveConfirm": "Du travail à l'écran n'est pas encore enregistré. Fermer Invoisy quand même ?",
-    "desktop.savePdf": "Enregistrer en PDF",
     "desktop.pdfSaved": "Le PDF a été enregistré.",
-    "desktop.pdfFailed": "Le PDF n'a pas pu être enregistré. {error}",
 
     "sup.standing.good": "Bonne relation",
     "sup.standing.attention": "À surveiller",

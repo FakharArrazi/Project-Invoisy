@@ -54,3 +54,35 @@ test("Save as PDF writes the invoice being shown to the file chosen in the Windo
     assert.equal(fs.existsSync(target), false);
   } finally { await closeAll(); remove(userData); remove(out); }
 });
+
+test("Save as PNG in the desktop application: one page is one image, several are a ZIP, through the Save dialog and under the page's security policy", async () => {
+  const userData = tempDir("png");
+  const out = tempDir("png-out");
+  try {
+    const run = await launch(userData);
+    const problems = [];
+    run.page.on("console", (m) => { if (m.type() === "error") problems.push(m.text()); });
+    const prepare = (lines) => run.page.evaluate((count) => {
+      for (let i = 1; i <= count; i++) addCustomToSale({ name: "وليد Tile " + i, qty: "2", unit: "piece", unitPrice: "100" });
+      renderAll();
+    }, lines);
+    const save = async (file) => {
+      await stubDialogs(run.app, { save: path.join(out, file) });
+      await run.page.click("#pdfBtn");
+      await run.page.check("#formatPng");
+      await run.page.click("#printDocConfirm");
+      await until(() => fs.existsSync(path.join(out, file)) && fs.statSync(path.join(out, file)).size > 1000, 30000, file);
+      return fs.readFileSync(path.join(out, file));
+    };
+    await goTo(run.page, "sell");
+    await prepare(2);
+    const png = await save("one.png");
+    assert.equal(png.subarray(1, 4).toString(), "PNG");
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [2381, 3368], "one whole A4 page");
+    await prepare(100);
+    const zip = await save("many.zip");
+    assert.equal(zip.readUInt32LE(0), 0x04034b50);
+    assert.match(zip.toString("latin1"), /-page-1\.png[\s\S]*-page-3\.png/);
+    assert.deepEqual(problems, []);
+  } finally { await closeAll(); remove(userData); remove(out); }
+});

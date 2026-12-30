@@ -128,7 +128,8 @@
     return wrap;
   }
 
-  function open(source) {
+  // options.title: what is being looked at (the invoice number).
+  function open(source, options = {}) {
     if (viewer) return viewer;
     const pages = copyPages(source);
     if (!pages) return null;
@@ -143,7 +144,7 @@
     bar.className = "inv-zoom-bar";
     const title = document.createElement("span");
     title.className = "inv-zoom-title";
-    title.textContent = t("zoom.title");
+    title.textContent = options.title || t("zoom.title");
     const tools = document.createElement("div");
     tools.className = "inv-zoom-tools";
     const out = button("out", "−", t("zoom.out"));
@@ -155,7 +156,15 @@
     fit.classList.add("inv-zoom-text");
     const close = button("close", "✕", t("zoom.close"));
     close.classList.add("inv-zoom-close");
-    tools.append(out, level, zin, fit, close);
+    // With more than one page: previous / next, and which page is being looked at.
+    const sheets = Array.from(pages.querySelectorAll(".inv-sheet"));
+    let pager = null;
+    if (sheets.length > 1) {
+      pager = { prev: button("prev", "\u2039", t("zoom.prevPage")), label: document.createElement("output"), next: button("next", "\u203a", t("zoom.nextPage")), index: 0, moving: false };
+      pager.label.className = "inv-zoom-page";
+      pager.label.setAttribute("aria-live", "polite");
+    }
+    tools.append(out, level, zin, fit, ...(pager ? [pager.prev, pager.label, pager.next] : []), close);
     bar.append(title, tools);
 
     const view = document.createElement("div");
@@ -210,6 +219,32 @@
       state.userZoomed = false;
       apply(fitZoom(viewWidth(), natural.width), { left: 0, top: 0 });
     }
+
+    /* -- Pages -- */
+    const topOf = (index) => (sheets[index].offsetTop - sheets[0].offsetTop) * state.zoom;
+    function showPage(index) {
+      if (!pager) return;
+      pager.index = Math.min(sheets.length - 1, Math.max(0, index));
+      pager.label.textContent = `${pager.index + 1} / ${sheets.length}`;
+      pager.prev.disabled = pager.index === 0;
+      pager.next.disabled = pager.index === sheets.length - 1;
+    }
+    function goToPage(index) {
+      if (!pager) return;
+      showPage(index);
+      const before = view.scrollTop;
+      view.scrollTop = topOf(pager.index);
+      pager.moving = view.scrollTop !== before;   // the scroll this causes must not change the number just chosen
+    }
+    view.addEventListener("scroll", () => {
+      if (!pager) return;
+      if (pager.moving) { pager.moving = false; return; }
+      // The page that reaches past the middle of the screen is the one being read.
+      const middleLine = view.scrollTop + view.clientHeight / 2;
+      let index = 0;
+      sheets.forEach((_, i) => { if (topOf(i) + PAD <= middleLine) index = i; });
+      showPage(index);
+    });
 
     const anchorOf = (e) => { const r = view.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
 
@@ -322,11 +357,14 @@
       else if (action === "out") zoomTo(stepZoom(state.zoom, -1));
       else if (action === "fit") fitToWidth();
       else if (action === "close") closeViewer();
+      else if (action === "prev") goToPage(pager.index - 1);
+      else if (action === "next") goToPage(pager.index + 1);
     });
 
     function onKey(e) {
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeViewer(); return; }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (pager && (e.key === "PageDown" || e.key === "PageUp")) { e.preventDefault(); goToPage(pager.index + (e.key === "PageDown" ? 1 : -1)); return; }
       if (e.key === "+" || e.key === "=") { e.preventDefault(); zoomTo(stepZoom(state.zoom, 1)); }
       else if (e.key === "-" || e.key === "_") { e.preventDefault(); zoomTo(stepZoom(state.zoom, -1)); }
       else if (e.key === "0") { e.preventDefault(); fitToWidth(); }
@@ -364,10 +402,13 @@
       zoomOut: () => zoomTo(stepZoom(state.zoom, -1)),
       fit: fitToWidth,
       zoomTo,
+      goToPage,
+      get page() { return pager ? pager.index + 1 : 1; },
       get zoom() { return state.zoom; },
       overlay, view, pages,
     };
     fitToWidth();
+    showPage(0);
     if (typeof close.focus === "function") close.focus();
     return viewer;
   }

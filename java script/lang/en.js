@@ -232,6 +232,15 @@ I18n.register("en", "English", {
 
   // ----- Invoice preview and the printed invoice -----
   "preview.aria": "Invoice preview",
+  "export.button": "Save as PDF or PNG",
+  "export.title": "Which document do you want to save?",
+  "export.format": "File format",
+  "export.save": "Save",
+  "export.saved": "Saved {name}",
+  "export.failed": "The file could not be saved: {error}",
+  "invoices.payments": "Payments",
+  "zoom.prevPage": "Previous page",
+  "zoom.nextPage": "Next page",
   "preview.back": "Back to current sale",
   "preview.print": "Print / PDF",
   "preview.saved": "Saved invoice",
@@ -2005,9 +2014,7 @@ I18n.register("en", "English", {
   "desktop.confirmRestore": "Restoring this backup will REPLACE all the data in Invoisy on this computer.\n\nProducts, stock, invoices, payments, suppliers, purchases, supplier payments, attached files and settings will be replaced.\n\nBackup: {backup} (made {made})\nCurrent: {current}\n\nA safety copy of the current data is saved first in Invoisy's backup folder. Invoice numbers never go back: the next one will be {next}.{notes}\n\nContinue?",
   "desktop.restoreFound": "Invoisy's database is empty, but an automatic backup was found in this computer's backup folder.",
   "desktop.leaveConfirm": "There is work on screen that is not saved yet. Close Invoisy anyway?",
-  "desktop.savePdf": "Save as PDF",
   "desktop.pdfSaved": "The PDF was saved.",
-  "desktop.pdfFailed": "The PDF could not be saved. {error}",
 
   "sup.standing.good": "Good standing",
   "sup.standing.attention": "Needs attention",

@@ -164,9 +164,9 @@ with sync_playwright() as p:
 
     # ---------- existing actions still work ----------
     page.locator("#invoiceBody tr", has_text="INV-000005").locator("[data-action='view']").click()
-    page.wait_for_function("document.getElementById('invoice').textContent.includes('INV-000005')")
-    check(page.get_attribute("#app", "data-view") == "sell", "View opens the invoice in the preview")
-    go(page, "invoices")
+    page.wait_for_selector(".inv-zoom")
+    check(page.inner_text(".inv-zoom-title") == "INV-000005" and page.get_attribute("#app", "data-view") == "invoices", "View opens the enlarged preview over the list")
+    page.keyboard.press("Escape")
     page.locator("#invoiceBody tr", has_text="INV-000004").locator("[data-action='print']").click()
     page.click("#printDocConfirm")
     page.wait_for_function("window.__prints > 0", timeout=5000)

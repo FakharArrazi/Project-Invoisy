@@ -31,7 +31,7 @@ test("without the desktop bridge the page starts, stores in IndexedDB and keeps 
     }));
     assert.deepEqual(seen.bridge, { isDesktop: false });
     assert.equal(seen.desktop, "undefined");
-    assert.equal(seen.pdfHidden, true);
+    assert.equal(seen.pdfHidden, false, "a browser saves PDF and PNG too");
     assert.equal(seen.replaceHidden, true);
     // the browser's own backup file chooser is still there, with its own wording
     await tab.click('.nav-btn[data-view="settings"]');

@@ -849,24 +849,95 @@ async function offerRestoreFromBackups() {
   await importBackup({ name: latest.name, text: async () => latest.text }, { intro: t("desktop.restoreFound") });
 }
 
-// Desktop only: the page as a PDF, laid out like the printed page (the same pages the Print button prints).
-function saveInvoicePdf(docType = "delivery") {
-  if (!desktopApp) return undefined;
+// Saves the invoice on screen as a file, from the same pages the Print button prints.
+//   PDF, desktop application: Electron prints those pages to a vector PDF through a Save dialog.
+//   PDF, browser, and PNG everywhere: the pages are drawn by invoice-export.js and downloaded.
+function exportInvoice(docType = "delivery", format = "pdf") {
   return guard(async () => {
     const inv = previewedInvoice();
-    const original = document.title;
-    document.title = inv.invoiceNumber;
+    const button = $("pdfBtn");
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
     try {
-      state.printDoc = docType;
-      buildPrintPages();
-      if (await desktopApp.savePdf(inv.invoiceNumber + ".pdf")) notify(t("desktop.pdfSaved"));
+      if (format !== "png" && desktopApp) await saveInvoicePdf(inv, docType);
+      else {
+        const file = await drawInvoiceFile(inv, docType, format);
+        if (await saveFile(file)) notify(t("export.saved", { name: file.name }));
+      }
     } catch (e) {
-      notify(t("desktop.pdfFailed", { error: errorText(e) }), "error");
+      notify(t("export.failed", { error: errorText(e) }), "error");
     } finally {
-      document.title = original;
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
       state.printDoc = null;
     }
   });
+}
+
+async function saveInvoicePdf(inv, docType) {
+  const original = document.title;
+  document.title = inv.invoiceNumber;
+  try {
+    state.printDoc = docType;
+    await imagesReady();
+    buildPrintPages();
+    if (await desktopApp.savePdf(inv.invoiceNumber + ".pdf")) notify(t("desktop.pdfSaved"));
+  } finally {
+    document.title = original;
+  }
+}
+
+// The store logo decoded before anything is measured or drawn: a picture still loading has no height and no pixels.
+async function imagesReady(root) {
+  const images = root ? Array.from(root.querySelectorAll("img")) : [];
+  if (!root && state.settings.logo) images.push(Object.assign(new Image(), { src: state.settings.logo }));
+  await Promise.all(images.map((image) => image.decode().catch(() => {})));
+  if (document.fonts) await document.fonts.ready;
+}
+
+async function drawInvoiceFile(inv, docType, format) {
+  await imagesReady();
+  const paper = document.documentElement.dataset.paper;
+  state.printDoc = docType;
+  buildPrintPages();
+  await imagesReady($("invoicePages"));
+  buildPrintPages();   // measured again with every picture in place
+  // The pages move to a place of their own (off screen, at real size): the print area is free again while they are drawn.
+  const host = document.createElement("div");
+  host.className = "inv-sheets invoice-sheets export-pages";
+  host.append(...Array.from($("invoicePages").children));
+  clearPrintPages();
+  state.printDoc = null;
+  document.body.appendChild(host);
+  try {
+    return await InvoiceExport.build(Array.from(host.children), { number: inv.invoiceNumber, format, paper });
+  } finally {
+    host.remove();
+  }
+}
+
+// A made file on the person's computer: the Windows "Save as" dialog in the desktop application, a download in a browser.
+// Resolves false when the dialog was closed.
+async function saveFile({ name, type, data }) {
+  const blob = new Blob([data], { type });
+  if (desktopApp) {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+    return desktopApp.saveAttachment({ name, dataUrl });
+  }
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  return true;
 }
 
 // A save that fails is reported instead of lost, for callers that do not wait for the result (CSV exports).
@@ -4045,19 +4116,24 @@ function printCollection(invoiceId) {
 }
 
 /* ---------- Which document to print ----------
-   Asked before every print (and Save as PDF) of an invoice, old or new, with the delivery note selected every time. The answer
+   Asked before every print (and Save) of an invoice, old or new, with the delivery note selected every time. The answer
    lives in state.printDoc only while that print runs: nothing about it is stored, so the saved invoice never changes.
    A print that bypasses the question (the browser's own menu) produces the delivery note. */
 let printAsk = null;   // set while the question is open: a second request is ignored
 
-function choosePrintDocument(run, { pdf = false } = {}) {
+function choosePrintDocument(run, { saving = false } = {}) {
   const dialog = $("printDocDialog");
   if (typeof dialog.showModal !== "function") { run("delivery"); return; }   // no <dialog>: print the default
   if (printAsk) return;
   $("printDocDelivery").checked = true;
   $("printDocInvoice").checked = false;
   $("printDocBoth").checked = false;
-  $("printDocConfirm").textContent = t(pdf ? "desktop.savePdf" : "printDoc.print");
+  // Saving to a file also asks for its format; PDF is selected every time.
+  $("exportFormat").hidden = !saving;
+  $("formatPdf").checked = true;
+  $("formatPng").checked = false;
+  $("printDocTitle").textContent = t(saving ? "export.title" : "printDoc.title");
+  $("printDocConfirm").textContent = t(saving ? "export.save" : "printDoc.print");
   printAsk = { run };
   dialog.showModal();
   $("printDocDelivery").focus();
@@ -4067,10 +4143,11 @@ function answerPrintDocument(confirmed) {
   const ask = printAsk;
   if (!ask) return;
   const docType = $("printDocBoth").checked ? "both" : $("printDocInvoice").checked ? "invoice" : "delivery";
+  const format = $("formatPng").checked ? "png" : "pdf";
   printAsk = null;
   $("printDocDialog").close();
   try {
-    if (confirmed) ask.run(docType);
+    if (confirmed) ask.run(docType, format);
   } finally {
     resumeBackup();
   }
@@ -4080,6 +4157,16 @@ function answerPrintDocument(confirmed) {
 function onPrintShortcut(e) {
   const isP = /^p$/i.test(e.key) || (e.code === "KeyP" && !/^[a-z]$/i.test(e.key));   // the second: non-Latin keyboards
   if (!isP || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+  // An invoice opened from the Invoices list (the eye) is the one Ctrl+P is about.
+  // (The view a double click on the Sell preview opens belongs to the Sell page and is handled below.)
+  const viewed = state.view === "invoices" && PreviewZoomOpen() && state.invoices.find((i) => i.id === viewedInvoiceId);
+  if (viewed) {
+    e.preventDefault();
+    if (printAsk || document.querySelector("dialog[open]")) return;
+    PreviewZoom.close();
+    choosePrintDocument((docType) => printInvoice(viewed, docType));
+    return;
+  }
   if (state.view !== "sell" || state.invoiceEdit) return;
   e.preventDefault();
   if (printAsk || document.querySelector("dialog[open]")) return;
@@ -4876,6 +4963,45 @@ function buildPrintPages() {
 
 const PREVIEW_MAX_SCALE = 0.85;   // on a wide panel (small screens put the preview under the form) the sheet stays a "small sheet of paper"
 
+// The invoice as preview sheets: the printed pages (same pieces, same page layout, same footer), one sheet each. The preview
+// of the Sell page and the view opened from the Invoices list are both made here, so they can not differ.
+function previewSheets(inv, pieces) {
+  const host = $("invoicePages");
+  InvoicePrint.paginate(host, pieces ? pieces.items : printItems(inv), pieces ? pieces.options : {
+    continuation: continuationHeadHtml(inv),
+    footer: (page, total) => invoiceFooterHtml(inv, page, total),
+  });
+  // The pages are moved (not copied), so a logo that is already loaded stays loaded.
+  const sheets = document.createDocumentFragment();
+  for (const page of Array.from(host.children)) {
+    const sheet = document.createElement("div");
+    sheet.className = "inv-sheet";
+    sheet.appendChild(page);
+    sheets.appendChild(sheet);
+  }
+  host.textContent = "";
+  return sheets;
+}
+
+const PreviewZoomOpen = () => typeof PreviewZoom !== "undefined" && PreviewZoom.isOpen();
+let viewedInvoiceId = null;   // the invoice opened from the list
+
+// The eye of the Invoices list: the saved invoice, enlarged, over the list. Read-only: it works on a drawing of the invoice and
+// changes nothing, neither the data nor what the Sell page holds.
+function openInvoiceViewer(id) {
+  return guard(async () => {
+    if (!state.invoices.some((i) => i.id === id)) return;
+    await imagesReady();
+    const inv = state.invoices.find((i) => i.id === id);
+    if (!inv || PreviewZoomOpen()) return;
+    const source = document.createElement("div");
+    source.className = "invoice inv-sheets invoice-sheets";
+    source.appendChild(previewSheets(inv));
+    viewedInvoiceId = id;
+    PreviewZoom.open(source, { title: inv.invoiceNumber });
+  });
+}
+
 // Draws the invoice as pages in the preview. false when it could not (the caller then shows the plain invoice).
 function renderPreviewSheets(inv, pieces) {
   if (typeof InvoicePrint === "undefined" || !inv) return false;
@@ -4883,24 +5009,11 @@ function renderPreviewSheets(inv, pieces) {
     const view = $("invoice");
     // The preview is not on screen outside the Sell page; it is drawn again when the person comes back to it.
     if (state.view !== "sell" && view.querySelector(".inv-page")) return true;
-    const host = $("invoicePages");
-    InvoicePrint.paginate(host, pieces ? pieces.items : printItems(inv), pieces ? pieces.options : {
-      continuation: continuationHeadHtml(inv),
-      footer: (page, total) => invoiceFooterHtml(inv, page, total),
-    });
-    // The pages are moved (not copied) into the preview, one sheet each, so a logo that is already loaded stays loaded.
-    const sheets = document.createDocumentFragment();
-    for (const page of Array.from(host.children)) {
-      const sheet = document.createElement("div");
-      sheet.className = "inv-sheet";
-      sheet.appendChild(page);
-      sheets.appendChild(sheet);
-    }
+    const sheets = previewSheets(inv, pieces);
     view.classList.toggle("inv-sheets", true);
     view.classList.toggle("invoice-sheets", true);
     view.textContent = "";
     view.appendChild(sheets);
-    host.textContent = "";
     fitPreviewSheets();
     // A logo that is still loading had no height yet when the pages were measured: lay them out again once it is there.
     view.querySelectorAll("img").forEach((img) => { if (!img.complete) img.addEventListener("load", renderInvoice, { once: true }); });
@@ -5072,7 +5185,7 @@ function renderInvoice() {
   $("backToSale").hidden = Boolean(editing) || !saved;
   $("editInvoiceBtn").hidden = Boolean(editing) || !saved;
   $("printBtn").hidden = Boolean(editing);
-  $("pdfBtn").hidden = !desktopApp || Boolean(editing);
+  $("pdfBtn").hidden = Boolean(editing);
   renderPayBox();
   renderDeliveryBox();
 }
@@ -5318,7 +5431,8 @@ function renderInvoicesNow() {
       `<td class="invoice-status"><span class="badge ${pay.cls}">${esc(label)}</span>${deliveryBadge}</td>` +
       `<td class="num invoice-actions"><div class="row-actions">` +
       action("view", t("invoices.view")) +
-      action("pay", t("invoices.addPayment"), { attrs: pay.remaining <= 0 ? " disabled" : "" }) +
+      // Always available: a settled invoice still has payments to read, a receiver to correct or a refund to record.
+      action("pay", t(pay.remaining > 0 ? "invoices.addPayment" : "invoices.payments")) +
       (delivery.toCollect.length ? action("collect", t("invoices.collect")) : "") +
       action("print", t("invoices.print")) +
       action("edit", t("invoices.edit")) +
@@ -6922,8 +7036,8 @@ function bindEvents() {
     if (!btn) return;
     const id = btn.closest("tr").dataset.id;
     if (DocumentsUI.rowAction(btn.dataset.action, id)) return;
-    if (btn.dataset.action === "view") viewInvoice(id);
-    else if (btn.dataset.action === "pay") { viewInvoice(id); $("payAmount").focus(); }
+    if (btn.dataset.action === "view") openInvoiceViewer(id);
+    else if (btn.dataset.action === "pay") { viewInvoice(id); if (!$("payAmount").disabled) $("payAmount").focus(); }
     else if (btn.dataset.action === "collect") {
       viewInvoice(id);
       const first = document.querySelector("[data-collect-qty]");
@@ -7047,7 +7161,7 @@ function bindEvents() {
 
   // Preview
   $("printBtn").addEventListener("click", () => choosePrintDocument((docType) => printInvoice(undefined, docType)));
-  $("pdfBtn").addEventListener("click", () => choosePrintDocument(saveInvoicePdf, { pdf: true }));
+  $("pdfBtn").addEventListener("click", () => choosePrintDocument(exportInvoice, { saving: true }));
   $("printDocForm").addEventListener("submit", (e) => { e.preventDefault(); answerPrintDocument(true); });
   $("printDocCancel").addEventListener("click", () => answerPrintDocument(false));
   $("printDocDialog").addEventListener("cancel", (e) => { e.preventDefault(); answerPrintDocument(false); });
@@ -7332,7 +7446,7 @@ if (globalThis.__INVOISY_TEST_EXPORTS__) {
     markSettingsTouched: () => { settingsTouched = true; },
     touchProductForm: () => { productFormTouched = true; },
     addProductAsNew, guard, t,
-    chooseBackupToImport, offerRestoreFromBackups, replaceNewerBackup, saveInvoicePdf,
+    chooseBackupToImport, offerRestoreFromBackups, replaceNewerBackup, saveInvoicePdf, exportInvoice, openInvoiceViewer,
     invoiceParts, invoiceHtml, printItems, continuationHeadHtml,
     businessPhonesHtml, fillSettingsForm, saveBusinessSettings, addPhoneRow, removePhoneRow, setPhoneRow, renderPhoneRows,
     getPhoneRows: () => state.phoneRows,

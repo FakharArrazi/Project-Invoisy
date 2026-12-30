@@ -30,7 +30,7 @@
   };
   // Buttons that act on one row of a list.
   const ROW_BUTTONS = ".row-actions button, .w-actions button, td.sale-remove button, .custom-row-actions button";
-  const TOOLTIPS = ".act, .icon-btn";
+  const TOOLTIPS = ".act, .icon-btn, .tool-btn, .preview-bar .back-btn";
 
   /* ---------- Row buttons: icon + words ---------- */
 
@@ -157,7 +157,7 @@
   function showTip(button) {
     if (tipFor === button) return;
     hideTip();
-    const words = button.querySelector(".act-label");
+    const words = button.querySelector(".act-label, .tool-label");
     // Small screens write the words on the button: no tooltip needed there.
     if (words && words.offsetWidth > 2) return;
     const text = button.getAttribute("title") && button.classList.contains("icon-btn") ? button.getAttribute("title") : words && words.textContent;

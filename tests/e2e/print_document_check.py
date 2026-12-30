@@ -135,7 +135,7 @@ with sync_playwright() as p:
     # 3. The other entry points, on the saved invoice.
     def view_first():
         page.click('.nav-btn[data-view="invoices"]')
-        page.click('#invoiceBody tr:has-text("INV-000001") button[data-action="view"]')
+        page.click('#invoiceBody tr:has-text("INV-000001") button[data-action="pay"]')
         page.wait_for_selector("#printBtn", state="visible")
     view_first()
     preview = page.inner_text("#invoice")
