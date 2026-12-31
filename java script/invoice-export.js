@@ -190,19 +190,26 @@
 
   /* ---------- The export ---------- */
 
-  // The file for `pages` (page elements laid out in the document): { name, type, data }. One page as PNG is that image; several
-  // are one ZIP holding an image per page, so the browser is not asked to allow a burst of downloads.
-  async function build(pages, { number, format, paper }) {
-    if (!pages.length) throw new Error("There is no page to export.");
-    const made = [];
-    for (const page of pages) {   // one at a time: a sheet at this size is large
-      const canvas = await drawPage(page, paper);
-      made.push(format === "png" ? await toPng(canvas) : await toPdfImage(canvas));
-      canvas.width = canvas.height = 0;   // its memory is given back before the next one
+  // The file for `documents` ([{ name, pages: page elements laid out in the document }]): { name, type, data }.
+  //   PDF: one PDF per document. PNG: one image per page. A single file is handed over as it is; several are one ZIP, so they
+  //   stay separate files and the browser is not asked to allow a burst of downloads.
+  async function build(documents, { number, format, paper }) {
+    const png = format === "png";
+    const files = [];
+    for (const { name, pages } of documents) {
+      if (!pages.length) throw new Error("There is no page to export.");
+      const made = [];
+      for (const page of pages) {   // one at a time: a sheet at this size is large
+        const canvas = await drawPage(page, paper);
+        made.push(png ? await toPng(canvas) : await toPdfImage(canvas));
+        canvas.width = canvas.height = 0;   // its memory is given back before the next one
+      }
+      if (png) made.forEach((data, i) => files.push({ name: pageName(name, i + 1), data }));
+      else files.push({ name: safeName(name) + ".pdf", data: pdf(made, paper) });
     }
-    if (format !== "png") return { name: safeName(number) + ".pdf", type: "application/pdf", data: pdf(made, paper) };
-    if (made.length === 1) return { name: pageName(number, 1), type: "image/png", data: made[0] };
-    return { name: safeName(number) + "-png.zip", type: "application/zip", data: zip(made.map((data, i) => ({ name: pageName(number, i + 1), data }))) };
+    if (!files.length) throw new Error("There is no page to export.");
+    if (files.length === 1) return { ...files[0], type: png ? "image/png" : "application/pdf" };
+    return { name: `${safeName(number)}-${png ? "png" : "pdf"}.zip`, type: "application/zip", data: zip(files) };
   }
 
   globalThis.InvoiceExport = { PAPER, SCALE, safeName, pageName, pdf, zip, crc32, drawPage, build };

@@ -29,6 +29,12 @@ SELL = """async ([name, lines, paid]) => {
   for (let i = 1; i <= lines; i++) addCustomToSale({ name: 'Carreau marbre ' + i + ' (60 × 120) VIVA', qty: '3', unit: 'piece', unitPrice: '1250' });
   state.sale.customer.name = name; state.sale.paidValue = paid; renderAll(); await completeSale(); }"""
 
+SELL_HELD = """async ([name, lines]) => { document.body.dataset.newSales = 'hold'; state.previewInvoice = null;
+  for (let i = 1; i <= lines; i++) { const id = 'p' + Date.now() + i;
+    await commit((d) => { d.products.push(normalizeProduct({ id, name: 'Faïence ' + i + ' (30 × 60)', sellingPrice: 900, priceUnit: 'box', stock: 100 })); return {}; });
+    addToSale(id, '5', 'box'); }
+  renderSale(); state.sale.customer.name = name; await completeSale(); viewInvoice(state.invoices.at(-1).id); }"""
+
 def png_size(data):
     return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
 
@@ -43,9 +49,12 @@ def like_print(page, png, document, label):
         return
     if not shutil.which("pdftoppm"):
         return
-    page.evaluate("(d) => { state.printDoc = d; buildPrintPages(); }", document)
+    if document == "collection":
+        page.evaluate("() => showCollectionPage(previewedInvoice())")
+    else:
+        page.evaluate("(d) => { state.printDoc = d; buildPrintPages(); }", document)
     page.pdf(path=str(OUT / "native.pdf"), prefer_css_page_size=True, print_background=True)
-    page.evaluate("() => { state.printDoc = null; clearPrintPages(); }")
+    page.evaluate("() => { state.printDoc = null; delete document.body.dataset.printing; clearPrintPages(); }")
     subprocess.run(["pdftoppm", "-r", "288", "-png", "-singlefile", str(OUT / "native.pdf"), str(OUT / "native")], check=True)
     a, b = Image.open(png).convert("L"), Image.open(OUT / "native.png").convert("L")
     w, h = min(a.width, b.width), min(a.height, b.height)
@@ -65,7 +74,11 @@ def export(page, fmt, document="delivery"):
     check(page.is_checked("#formatPdf"), "PDF is the preselected format")
     if fmt == "png":
         page.check("#formatPng")
-    page.check({"delivery": "#printDocDelivery", "invoice": "#printDocInvoice", "both": "#printDocBoth"}[document])
+    for name, box in [("delivery", "#printDocDelivery"), ("invoice", "#printDocInvoice"), ("collection", "#printDocCollection")]:
+        if name in document.split("+"):
+            page.check(box)
+        elif page.is_enabled(box):
+            page.uncheck(box)
     with page.expect_download(timeout=60000) as info:
         page.click("#printDocConfirm")
     download = info.value
@@ -150,7 +163,7 @@ with sync_playwright() as p:
     before = stored(page)
     pdf = export(page, "pdf")
     data = pdf.read_bytes()
-    check(pdf.name == "INV-000001.pdf" and data.startswith(b"%PDF-"), "PDF downloaded as " + pdf.name)
+    check(pdf.name == "INV-000001-bon-de-livraison.pdf" and data.startswith(b"%PDF-"), "PDF downloaded as " + pdf.name)
     check(data.count(b"/Type /Page ") == sheets, f"the PDF has {sheets} pages")
     check(b"/MediaBox [0 0 595.28 841.89]" in data, "A4 pages")
 
@@ -158,25 +171,72 @@ with sync_playwright() as p:
     with zipfile.ZipFile(archive) as z:
         names = z.namelist()
         check(z.testzip() is None and archive.name == "INV-000001-png.zip", "several pages arrive as one ZIP")
-        check(names == [f"INV-000001-page-{i}.png" for i in range(1, sheets + 1)], "one PNG per page: " + ", ".join(names))
+        check(names == [f"INV-000001-bon-de-livraison-page-{i}.png" for i in range(1, sheets + 1)], "one PNG per page: " + ", ".join(names))
         check(all(png_size(z.read(n)) == (2381, 3368) for n in names), "each PNG is one whole A4 page at 288 dpi")
         z.extractall(OUT)
 
-    both = export(page, "png", "both")
+    both = export(page, "png", "delivery+invoice")
     with zipfile.ZipFile(both) as z:
-        check(len(z.namelist()) == 2 * sheets, "'Both' exports the delivery note and the invoice")
+        check(len(z.namelist()) == 2 * sheets, "two ticked documents give the pages of both")
 
     go(page, "invoices")
     row(page, "INV-000002").locator('[data-action="pay"]').click()
     for document in ["delivery", "invoice"]:
         like_print(page, export(page, "png", document), document, "French " + document)
     single = export(page, "png", "invoice")
-    check(single.name == "INV-000002-page-1.png" and png_size(single.read_bytes()) == (2381, 3368), "a one-page invoice is one PNG")
+    check(single.name == "INV-000002-facture-page-1.png" and png_size(single.read_bytes()) == (2381, 3368), "a one-page invoice is one PNG")
     check(stored(page) == before, "exporting changed nothing in the data")
     check(page.locator(".export-pages").count() == 0 and page.locator("#invoicePages .inv-page").count() == 0, "nothing is left behind in the page")
 
+    # ---------- the Bon de retrait, and several documents as separate files ----------
+    page.evaluate(SELL_HELD, ["زهير قروي", 4])
+    short = export(page, "png", "collection")
+    check(short.name == "INV-000003-bon-de-retrait-page-1.png", "the slip alone is one picture: " + short.name)
+    like_print(page, short, "collection", "Bon de retrait")
+    three = export(page, "pdf", "delivery+invoice+collection")
+    with zipfile.ZipFile(three) as z:
+        names = z.namelist()
+        check(names == [f"INV-000003-{n}.pdf" for n in ["bon-de-livraison", "facture", "bon-de-retrait"]], "three separate PDF files: " + ", ".join(names))
+        check(all(z.read(n).startswith(b"%PDF-") for n in names), "each is a complete PDF")
+    page.evaluate(SELL_HELD, ["مصطفى حكيمي", 70])
+    long = export(page, "png", "collection")
+    with zipfile.ZipFile(long) as z:
+        check(len(z.namelist()) >= 2, f"a long slip continues on {len(z.namelist())} pages")
+        z.extractall(OUT)
+    text = page.evaluate("""() => { const host = document.createElement('div'); host.className = 'export-pages'; document.body.appendChild(host);
+      layOutCollectionPages(previewedInvoice(), host);
+      const pages = [...host.children].map((p) => ({ rows: p.querySelectorAll('tbody tr').length, head: Boolean(p.querySelector('thead')) || !p.querySelector('tbody tr'),
+        fits: [...p.children].every((c) => c.offsetTop + c.offsetHeight <= p.clientHeight) }));
+      host.remove(); return pages; }""")
+    check(sum(p["rows"] for p in text) == 70 and all(p["head"] and p["fits"] for p in text), f"no row lost or cut, headings repeated: {text}")
+
+    # ---------- printing: one job per ticked document ----------
+    page.evaluate("""() => { window.__jobs = []; window.print = () => { dispatchEvent(new Event('beforeprint'));
+      window.__jobs.push([document.title, document.body.dataset.printing || 'pages']); dispatchEvent(new Event('afterprint')); }; }""")
+    page.click("#printBtn")
+    page.wait_for_selector("#printDocDialog[open]")
+    check(page.is_checked("#printDocDelivery") and not page.is_checked("#printDocInvoice") and not page.is_checked("#printDocCollection"), "only the delivery note is ticked")
+    page.uncheck("#printDocDelivery")
+    check(page.is_disabled("#printDocConfirm"), "with nothing ticked the Print button is off")
+    for box in ["#printDocDelivery", "#printDocInvoice", "#printDocCollection"]:
+        page.check(box)
+    page.screenshot(path=str(OUT / "choose.png"))
+    page.click("#printDocConfirm")
+    for i in (2, 3):
+        page.wait_for_selector("#printNextDialog[open]")
+        check(f"{i}" in page.inner_text("#printNextTitle"), "asks for document " + str(i) + ": " + page.inner_text("#printNextName"))
+        if i == 2:
+            page.screenshot(path=str(OUT / "next.png"))
+        page.keyboard.press("Enter")
+        page.wait_for_function("(n) => window.__jobs.length === n", arg=i)
+    page.wait_for_timeout(100)
+    check(page.locator("#printNextDialog[open]").count() == 0, "no further question after the last one")
+    jobs = page.evaluate("window.__jobs")
+    check(jobs == [["INV-000004-bon-de-livraison", "pages"], ["INV-000004-facture", "pages"], ["INV-000004-bon-de-retrait", "collection"]], f"three print jobs: {jobs}")
+    check(page.evaluate("!document.body.dataset.printing && document.title") == "Invoisy", "the page is back to normal")
+
     # ---------- Arabic interface ----------
-    page.evaluate("async () => { await saveLanguage('ar'); }")
+    page.evaluate("async () => { await saveLanguage('ar'); viewInvoice(state.invoices.find((i) => i.invoiceNumber === 'INV-000002').id); }")
     arabic = export(page, "png")
     check(png_size(arabic.read_bytes()) == (2381, 3368), "export works in Arabic (right to left)")
     (OUT / "arabic.png").write_bytes(arabic.read_bytes())

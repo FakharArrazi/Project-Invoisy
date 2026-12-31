@@ -863,11 +863,11 @@
 <!-- Asked before an invoice is printed or saved as PDF: which title the document carries. Nothing is saved from here. -->
 <dialog class="confirm-dialog print-dialog no-print" id="printDocDialog" aria-labelledby="printDocTitle">
   <form id="printDocForm" novalidate>
-    <h2 id="printDocTitle" data-i18n="printDoc.title">Which document do you want to print?</h2>
-    <div class="print-options" role="radiogroup" aria-labelledby="printDocTitle">
-      <label><input type="radio" name="printDoc" id="printDocDelivery" value="delivery" checked> <span data-i18n="printDoc.delivery">Delivery note</span></label>
-      <label><input type="radio" name="printDoc" id="printDocInvoice" value="invoice"> <span data-i18n="printDoc.invoice">Invoice</span></label>
-      <label><input type="radio" name="printDoc" id="printDocBoth" value="both"> <span data-i18n="printDoc.both">Both</span></label>
+    <h2 id="printDocTitle" data-i18n="printDoc.title">Which documents do you want to print?</h2>
+    <div class="print-options" role="group" aria-labelledby="printDocTitle">
+      <label><input type="checkbox" id="printDocDelivery" checked> <span data-i18n="printDoc.delivery">Delivery note</span></label>
+      <label><input type="checkbox" id="printDocInvoice"> <span data-i18n="printDoc.invoice">Invoice</span></label>
+      <label><input type="checkbox" id="printDocCollection" aria-describedby="printDocCollectionNote"> <span><span data-i18n="printDoc.collection">Collection slip</span><small id="printDocCollectionNote"></small></span></label>
     </div>
     <fieldset class="export-format" id="exportFormat" hidden>
       <legend data-i18n="export.format">File format</legend>
@@ -879,6 +879,16 @@
       <button type="submit" class="btn primary" id="printDocConfirm" data-i18n="printDoc.print">Print</button>
     </div>
   </form>
+</dialog>
+
+<!-- Between two ticked documents: each one is its own print job. -->
+<dialog class="confirm-dialog print-dialog no-print" id="printNextDialog" aria-labelledby="printNextTitle" aria-describedby="printNextName">
+  <h2 id="printNextTitle">Next document</h2>
+  <p class="print-next-name" id="printNextName"></p>
+  <div class="actions">
+    <button type="button" class="btn" id="printNextStop" data-i18n="printNext.stop">Stop</button>
+    <button type="button" class="btn primary" id="printNextPrint" data-i18n="printDoc.print">Print</button>
+  </div>
 </dialog>
 
 <!-- Asks before an invoice is deleted for good, saying what happens to its stock and payments (and explains why one can not be deleted). Opened from Invoices only. -->

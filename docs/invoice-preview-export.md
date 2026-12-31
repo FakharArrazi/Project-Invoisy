@@ -12,3 +12,13 @@
   A new `::before` / `::after` on the invoice is carried over automatically.
 
 Tests: `tests/invoice-export.test.js`, `tests/electron/pdf.test.js`, `python3 tests/e2e/preview_export_check.py`.
+
+## Choosing documents (print and save)
+
+- Three tick boxes, in any combination: **delivery note** (ticked every time), **invoice**, **Bon de retrait**.
+- The Bon de retrait is the existing collection document. It can be ticked only for a saved sale with goods left to collect;
+  otherwise the box says why.
+- Each ticked document is its own file or print job: `INV-000001-bon-de-livraison`, `-facture`, `-bon-de-retrait`.
+- **Print:** between two documents the app asks "next document" with one button. This also keeps the browser from silently
+  ignoring a second print made by the page itself.
+- **Save PDF, desktop:** one Save dialog per document; closing one stops. **Browser, or PNG:** several files arrive as one ZIP.

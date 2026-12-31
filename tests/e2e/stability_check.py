@@ -257,7 +257,7 @@ try:
         page.click("#printDocConfirm")          # which document: the delivery note is preselected
         page.wait_for_timeout(300)
         printed = page.evaluate("window.__printed")
-        check(len(printed) == printed_before + 1 and printed[-1] == number, f"Print prints the saved invoice, once ({number}; printed {printed[printed_before:]})")
+        check(len(printed) == printed_before + 1 and printed[-1] == number + "-bon-de-livraison", f"Print prints the saved invoice, once ({number}; printed {printed[printed_before:]})")
         check(not page.evaluate("document.getElementById('saleDoneDialog').open"), "and the dialog is closed")
         # the backup is written after the answer; the simulated live-reload tool then reloads the page (once, at this quiet moment)
         check(eventually(lambda: live_reloads(page) > live_before, 12), "after the answer the backup file is written (and the simulated tool reloads the page once)")

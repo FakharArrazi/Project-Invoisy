@@ -86,3 +86,42 @@ test("Save as PNG in the desktop application: one page is one image, several are
     assert.deepEqual(problems, []);
   } finally { await closeAll(); remove(userData); remove(out); }
 });
+
+test("Save as PDF with the three documents ticked: three Save dialogs, three separate PDF files, the Bon de retrait among them", async () => {
+  const userData = tempDir("three");
+  const out = tempDir("three-out");
+  try {
+    const run = await launch(userData);
+    await addProduct(run.page, "Everton Grey", 20);
+    await run.page.evaluate(async () => {
+      document.body.dataset.newSales = "hold";   // nothing handed over yet
+      addToSale(state.products[0].id, "4", "box");
+      renderSale();
+      state.sale.customer.name = "Samira Hamdi";
+      await completeSale();
+      saleDoneAction("later");
+      viewInvoice(state.invoices[0].id);
+    });
+    // Every Save dialog accepts the name it suggests.
+    await run.app.evaluate(({ dialog }, folder) => {
+      dialog.showSaveDialog = async (_win, options) => ({ canceled: false, filePath: folder + "/" + options.defaultPath.split(/[\\/]/).pop() });
+    }, out);
+    await run.page.click("#pdfBtn");
+    await run.page.check("#printDocInvoice");
+    await run.page.check("#printDocCollection");
+    await run.page.click("#printDocConfirm");
+    const names = ["bon-de-livraison", "facture", "bon-de-retrait"].map((n) => `INV-000001-${n}.pdf`);
+    await until(() => names.every((n) => fs.existsSync(path.join(out, n))), 30000, "the three PDF files");
+    assert.deepEqual(fs.readdirSync(out).sort(), [...names].sort());
+    const text = (n) => spawnSync("pdftotext", ["-layout", path.join(out, n), "-"], { encoding: "utf8" });
+    if (!text(names[0]).error) {
+      assert.match(text(names[0]).stdout, /DELIVERY[\s\S]*?NOTE/);
+      assert.match(text(names[1]).stdout, /INVOICE/);
+      const slip = text(names[2]).stdout;
+      assert.match(slip, /COLLECTION DOCUMENT|COL-000001/);
+      assert.match(slip, /Everton Grey/);
+      assert.doesNotMatch(slip, /8[,\s]?000/, "no amounts on the slip");
+    }
+    await until(async () => (await run.page.title()) === "Invoisy" && !(await run.page.evaluate(() => document.body.dataset.printing)), 10000, "the page back to normal");
+  } finally { await closeAll(); remove(userData); remove(out); }
+});

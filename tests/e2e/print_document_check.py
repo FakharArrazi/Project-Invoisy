@@ -44,14 +44,27 @@ def measure(page):
     return result
 
 def print_via(page, open_dialog, choice):
+    """Prints through the question. "both" ticks two documents: two print jobs, the second after "next document"."""
     before = page.evaluate("window.__prints")
     open_dialog()
     page.wait_for_selector("#printDocDialog[open]")
     check(page.is_checked("#printDocDelivery"), "the delivery note is preselected")
-    page.check({"delivery": "#printDocDelivery", "invoice": "#printDocInvoice", "both": "#printDocBoth"}[choice])
+    if choice in ("delivery", "invoice"):
+        page.check({"delivery": "#printDocDelivery", "invoice": "#printDocInvoice"}[choice])
+        if choice == "invoice":
+            page.uncheck("#printDocDelivery")
+    else:
+        page.check("#printDocInvoice")
     page.click("#printDocConfirm")
     page.wait_for_function("(n) => window.__prints === n + 1", arg=before)
-    return measure(page)
+    first = measure(page)
+    if choice != "both":
+        return first
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+    page.wait_for_selector("#printNextDialog[open]")
+    page.click("#printNextPrint")
+    page.wait_for_function("(n) => window.__prints === n + 2", arg=before)
+    return first + measure(page)
 
 def stored(page):
     return page.evaluate("""async () => { const name = (await indexedDB.databases())[0].name;
@@ -122,14 +135,14 @@ with sync_playwright() as p:
             check([x["geometry"] for x in d] == [x["geometry"] for x in f], label + ": identical positions and sizes")
             check([x["text"] for x in d] == [x["text"] for x in f], label + ": identical text apart from the title")
         check(n > 1, paper + ": the long invoice really runs over several pages")
-        # A real PDF of "both": one sheet per built page, nothing blank in between.
+        # A real PDF of one job: one sheet per built page, nothing blank in between.
         page.evaluate("window.__hold = true")
-        b = print_via(page, row_print("INV-000001"), "both")
+        one = print_via(page, row_print("INV-000001"), "invoice")
         page.emulate_media(media="print")
         pdf = page.pdf(prefer_css_page_size=True, print_background=True)
         page.emulate_media(media="screen")
-        (OUT / f"both-{paper}.pdf").write_bytes(pdf)
-        check(len(re.findall(rb"/Type\s*/Page\b", pdf)) == len(b) == 2, paper + ": the PDF of both has exactly 2 pages")
+        (OUT / f"one-{paper}.pdf").write_bytes(pdf)
+        check(len(re.findall(rb"/Type\s*/Page\b", pdf)) == len(one) == 1, paper + ": the PDF has exactly the document's page")
         page.evaluate("window.__hold = false; window.dispatchEvent(new Event('afterprint'))")
 
     # 3. The other entry points, on the saved invoice.
