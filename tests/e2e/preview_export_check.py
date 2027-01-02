@@ -49,12 +49,9 @@ def like_print(page, png, document, label):
         return
     if not shutil.which("pdftoppm"):
         return
-    if document == "collection":
-        page.evaluate("() => showCollectionPage(previewedInvoice())")
-    else:
-        page.evaluate("(d) => { state.printDoc = d; buildPrintPages(); }", document)
+    page.evaluate("(d) => { state.printDoc = d; state.collectionId = previewedInvoice().id; buildPrintPages(); }", document)
     page.pdf(path=str(OUT / "native.pdf"), prefer_css_page_size=True, print_background=True)
-    page.evaluate("() => { state.printDoc = null; delete document.body.dataset.printing; clearPrintPages(); }")
+    page.evaluate("() => { state.printDoc = null; clearPrintPages(); }")
     subprocess.run(["pdftoppm", "-r", "288", "-png", "-singlefile", str(OUT / "native.pdf"), str(OUT / "native")], check=True)
     a, b = Image.open(png).convert("L"), Image.open(OUT / "native.png").convert("L")
     w, h = min(a.width, b.width), min(a.height, b.height)
@@ -203,16 +200,16 @@ with sync_playwright() as p:
     with zipfile.ZipFile(long) as z:
         check(len(z.namelist()) >= 2, f"a long slip continues on {len(z.namelist())} pages")
         z.extractall(OUT)
-    text = page.evaluate("""() => { const host = document.createElement('div'); host.className = 'export-pages'; document.body.appendChild(host);
-      layOutCollectionPages(previewedInvoice(), host);
-      const pages = [...host.children].map((p) => ({ rows: p.querySelectorAll('tbody tr').length, head: Boolean(p.querySelector('thead')) || !p.querySelector('tbody tr'),
-        fits: [...p.children].every((c) => c.offsetTop + c.offsetHeight <= p.clientHeight) }));
-      host.remove(); return pages; }""")
+    text = page.evaluate("""() => { state.printDoc = 'collection'; state.collectionId = previewedInvoice().id; buildPrintPages();
+      const host = document.getElementById('invoicePages'); host.classList.add('measuring');
+      const pages = [...host.querySelectorAll('.inv-page-body')].map((p) => ({ rows: p.querySelectorAll('.collect-table tbody tr').length,
+        head: !p.querySelector('.collect-table') || Boolean(p.querySelector('.collect-table thead')), fits: p.scrollHeight <= p.clientHeight + 1 }));
+      host.classList.remove('measuring'); state.printDoc = null; clearPrintPages(); return pages; }""")
     check(sum(p["rows"] for p in text) == 70 and all(p["head"] and p["fits"] for p in text), f"no row lost or cut, headings repeated: {text}")
 
     # ---------- printing: one job per ticked document ----------
     page.evaluate("""() => { window.__jobs = []; window.print = () => { dispatchEvent(new Event('beforeprint'));
-      window.__jobs.push([document.title, document.body.dataset.printing || 'pages']); dispatchEvent(new Event('afterprint')); }; }""")
+      window.__jobs.push([document.title, document.querySelector('#invoicePages .collect-table') ? 'collection' : 'pages']); dispatchEvent(new Event('afterprint')); }; }""")
     page.click("#printBtn")
     page.wait_for_selector("#printDocDialog[open]")
     check(page.is_checked("#printDocDelivery") and not page.is_checked("#printDocInvoice") and not page.is_checked("#printDocCollection"), "only the delivery note is ticked")
@@ -233,7 +230,7 @@ with sync_playwright() as p:
     check(page.locator("#printNextDialog[open]").count() == 0, "no further question after the last one")
     jobs = page.evaluate("window.__jobs")
     check(jobs == [["INV-000004-bon-de-livraison", "pages"], ["INV-000004-facture", "pages"], ["INV-000004-bon-de-retrait", "collection"]], f"three print jobs: {jobs}")
-    check(page.evaluate("!document.body.dataset.printing && document.title") == "Invoisy", "the page is back to normal")
+    check(page.evaluate("!state.printDoc && document.title") == "Invoisy", "the page is back to normal")
 
     # ---------- Arabic interface ----------
     page.evaluate("async () => { await saveLanguage('ar'); viewInvoice(state.invoices.find((i) => i.invoiceNumber === 'INV-000002').id); }")

@@ -14,8 +14,10 @@
      is printed, so the numbering is always right.
 
    The items (in printing order)
-     { kind: "block", html }
+     { kind: "block", html, carry }
          Stays whole: it is never split between two pages. The financial summary (totals and payment status) is one.
+         `carry` (optional, a number): when it has to go to a new page, that many of the last entries of the flow above it
+         go with it, so the block is never alone on its page.
      { kind: "flow", lead, build(entries, continued), entries }
          Many entries that may run over several pages: the product table (rows), the payment history, the
          refunds. `build` returns the markup of one piece holding the given entries (`continued` is true for a piece
@@ -45,7 +47,8 @@
 
     const pages = [[]];
     const current = () => pages[pages.length - 1];
-    const next = () => { pages.push([]); };
+    let tails = [];   // the flow pieces at the end of the current page, oldest first: { item, start } (their first entry there)
+    const next = () => { pages.push([]); tails = []; };
     const fitsHere = (fragments) => fits(current().concat(fragments), pages.length - 1);
 
     // Fragments that stay together go on the current page when they fit after what is already there, otherwise on a new
@@ -55,13 +58,38 @@
       current().push(...fragments);
     }
 
+    // The last `count` entries on the current page, taken off it (from the last list, then the one above) as fragments to put
+    // on the next page. Something always stays behind, so the page left is not emptied.
+    function takeLast(count) {
+      const moved = [];
+      while (count > 0 && tails.length) {
+        const { item, start } = tails[tails.length - 1];
+        const here = item.entries.length - start;
+        if (here > count) {
+          current()[current().length - 1] = item.build(item.entries.slice(start, -count), start > 0);
+          moved.unshift(item.build(item.entries.slice(-count), true));
+          break;
+        }
+        if (current().length < 2) break;
+        current().pop();
+        tails.pop();
+        moved.unshift(item.build(item.entries.slice(start), start > 0));
+        count -= here;
+      }
+      return moved;
+    }
+
     for (const item of items) {
       if (item.kind === "block") {
-        together([item.html]);
+        const moved = item.carry && current().length && !fitsHere([item.html]) ? takeLast(item.carry) : [];
+        if (moved.length) { next(); current().push(...moved, item.html); }
+        else together([item.html]);
+        tails = [];
         continue;
       }
       const entries = item.entries;
       if (!entries.length) {
+        tails = [];
         together((item.lead ? [item.lead] : []).concat(item.build([], false)));
         continue;
       }
@@ -77,6 +105,7 @@
           current().push(item.build(entries.slice(k, k + 1), true));
         }
       }
+      tails.push({ item, start });
     }
     return pages;
   }

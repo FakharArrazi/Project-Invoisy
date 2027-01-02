@@ -263,16 +263,22 @@ test("legacy: settings and invoices saved before the staff contacts existed keep
   assert.doesNotMatch(api.invoiceHtml(api.getInvoices().find((i) => i.id === old.id)), /Mohamed/);
 });
 
-test("legacy: the collection document and the continuation header are not part of this redesign", async () => {
+test("the collection document has the invoice's header, with the business name and phone numbers set in Settings today", async () => {
   const ctx = await boot();
   const { api } = ctx;
-  await api.commit((d) => { d.settings.staff = plain(PEOPLE); d.settings.logo = "data:image/png;base64,AAAA"; });
+  await api.commit((d) => { d.settings.businessName = "Old name"; d.settings.phones = ["0550 00 00 00"]; d.settings.logo = "data:image/png;base64,AAAA"; });
   const tile = await addTile(ctx);
   const inv = await sell(ctx, tile);
+  await api.commit((d) => { d.settings.businessName = "HEDJAZI CERAM"; d.settings.phones = ["0770 11 22 33"]; });
+  const before = plain(api.getState().settings);
   const collection = api.collectionHtml(inv);
-  assert.match(collection, /<header class="inv-head">/, "its own, unchanged header");
-  assert.match(collection, /class="inv-logo"/);
-  assert.doesNotMatch(collection, /inv-logo-box|inv-staff/);
+  assert.match(collection, /<header class="inv-head inv-head-stack">/);
+  assert.match(collection, /inv-logo-box/);
+  assert.match(collection, /HEDJAZI CERAM/);
+  assert.match(collection, /0770 11 22 33/);
+  assert.doesNotMatch(collection, /Old name|0550 00 00 00/);
+  assert.match(api.invoiceHtml(inv), /Old name/, "the invoice keeps the letterhead it was made with");
+  assert.deepEqual(plain(api.getState().settings), before, "printing changes no setting");
   assert.doesNotMatch(api.continuationHeadHtml(inv), /inv-logo-box|inv-staff/);
 });
 

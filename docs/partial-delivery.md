@@ -65,3 +65,10 @@ left to collect is tracked apart from the money.
   line of such a product is counted in boxes. Partial lines in m² exist for products whose stock is counted in m².
 - On paper-width screens the empty page container can add a blank first page to the purchase documents' print; the collection
   document avoids it.
+
+## Layout of the collection document (Bon de retrait)
+
+Built from the invoice's own parts (`collectionPieces`) and laid out by the invoice paginator (`invoice-print.js`), so print,
+Save as PDF and PNG are the same pages. It shows the business name and phone numbers set in Settings → Business details **today**
+(invoices keep the ones saved with the sale). Columns: to collect (with a tick box), sold, already delivered. The loading
+signature and the payment statement follow the list; when they don't fit, the last three lines move to the new page with them.

@@ -555,11 +555,12 @@ test("the invoice shows what was delivered and what is still to collect, with th
 test("the collection document lists the remaining quantities only, is linked to the invoice and carries no price or amount", async () => {
   const { api, invoice } = await paidPartialInvoice();
   const html = api.collectionHtml(invoice);
-  assert.match(html, /REMAINING-QUANTITY COLLECTION DOCUMENT/);
+  assert.match(html, /class="inv-title-collection">COLLECTION SLIP</);
   assert.match(html, /COL-000001/);
   assert.match(html, /Original invoice:<\/span> INV-000001/);
-  assert.match(html, /not an invoice/i);
-  assert.match(html, /already invoiced on INV-000001/);
+  assert.doesNotMatch(html, /not an invoice|already invoiced|collect-banner/i, "the notice box is gone");
+  assert.match(html, /Prepared \/ Loaded by:[\s\S]*Date:/);
+  assert.match(html, /collect-was">15 Boxes<\/td><td class="num collect-was">10 Boxes</, "sold and already delivered, in their own columns");
   assert.match(html, /5 Boxes/);
   assert.match(html, /Payment for these goods is recorded on INV-000001 only/);
   assert.doesNotMatch(html, /\bDA\b/, "no currency");
@@ -584,8 +585,10 @@ test("the collection document follows the language of the app", async () => {
   api.getState().settings.language = "fr";
   api.applyData({ ...api.getState() });
   const html = api.collectionHtml(invoice);
-  assert.match(html, /BON DE RETRAIT DES QUANTITÉS RESTANTES/);
-  assert.match(html, /Ceci n’est pas une facture/);
+  assert.match(html, /BON DE RETRAIT/);
+  assert.match(html, /Préparé \/ Chargé par\s:/);
+  assert.match(html, /Le paiement de ces marchandises est enregistré uniquement sur INV-000001/);
+  assert.doesNotMatch(html, /Ceci n’est pas une facture/);
 });
 
 /* ---------- Screens ---------- */

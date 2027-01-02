@@ -171,13 +171,14 @@ function customerLinesHtml(cust) {
 // The printed invoice's customer row: the customer, the optional builder / group beside it (not under it), and the invoice number and
 // date on the right, all in ONE row that is only as tall as its tallest column. Nothing is printed for a builder that is not there.
 // A long name wraps inside its own column (css/invoice-compact.css), never into the next one.
-function invoiceMetaHtml(inv, cust) {
+// `details`: the [label, value] lines on the right (by default the invoice number and date).
+function invoiceMetaHtml(inv, cust, details = [[t("inv.number"), inv.invoiceNumber], [t("inv.date"), formatDateTime(inv.date)]]) {
   const second = secondCustomerName(inv);
   const party = (label, body) => `<div class="inv-party"><div class="label">${esc(label)}</div>${body}</div>`;
   return `<div class="inv-meta inv-meta-row">
       ${party(t("inv.customer"), customerLinesHtml(cust))}
       ${second ? party(t("inv.secondCustomer"), `<div class="inv-customer">${esc(second)}</div>`) : ""}
-      <div class="right"><div><span class="label">${esc(t("inv.number"))}</span> ${esc(inv.invoiceNumber)}</div><div><span class="label">${esc(t("inv.date"))}</span> ${esc(formatDateTime(inv.date))}</div></div>
+      <div class="right">${details.map(([label, value]) => `<div><span class="label">${esc(label)}</span> ${esc(value)}</div>`).join("")}</div>
     </div>`;
 }
 
@@ -196,7 +197,7 @@ function staffPhonesHtml(phones) {
   return phones.map((p) => `<span class="inv-phone">${esc(ltr(p))}</span>`).join('<span class="inv-sep">\u00A0· </span>');
 }
 
-// The company header of the printed invoice (the invoice only: the collection document keeps its own header).
+// The company header of the printed invoice, the delivery note, the return note and the collection document.
 //   left column:  business name, then the phone and email it always had, then the staff contacts (one person per line), then the address
 //                 - the staff and the address print nothing at all when there are none
 //   right column: the logo square (fixed size), with the document title directly under it, centred on it
@@ -218,7 +219,7 @@ function invoiceHeadHtml(biz, logoSrc, docType = "delivery") {
         <div class="inv-head-name"><div class="inv-biz-name">${esc(biz.name)}</div>${businessPhonesHtml(biz)}${biz.email ? `<div>${esc(biz.email)}</div>` : ""}${staffHtml}${addressHtml}</div>
         <div class="inv-head-side">
           <div class="inv-logo-box">${logo}</div>
-          <div class="inv-title" data-fit="${esc(t("inv.title"))}"><span class="${docType === "invoice" ? "inv-title-invoice" : "inv-title-delivery"}">${esc(t(docType === "invoice" ? "inv.title" : docType === "return" ? "ret.title" : "inv.deliveryTitle"))}</span></div>
+          <div class="inv-title" data-fit="${esc(t("inv.title"))}"><span class="${docType === "invoice" ? "inv-title-invoice" : docType === "collection" ? "inv-title-collection" : "inv-title-delivery"}">${esc(t(docType === "invoice" ? "inv.title" : docType === "return" ? "ret.title" : docType === "collection" ? "collect.docTitle" : "inv.deliveryTitle"))}</span></div>
         </div>
       </div>
     </header>`;
@@ -887,13 +888,12 @@ async function saveInvoicePdfs(inv, docs) {
       await imagesReady();
       document.title = docFileName(inv, doc);
       try {
-        if (doc === "collection") showCollectionPage(inv);
-        else { state.printDoc = doc; buildPrintPages(); }
-        if (doc === "collection") await imagesReady($("collectionPrint"));
+        state.printDoc = doc;
+        state.collectionId = inv.id;
+        buildPrintPages();
         if (!(await desktopApp.savePdf(docFileName(inv, doc) + ".pdf"))) break;
         saved += 1;
       } finally {
-        if (doc === "collection") delete document.body.dataset.printing;
         state.printDoc = null;
       }
     }
@@ -926,78 +926,21 @@ async function drawInvoiceFile(inv, docs, format) {
   try {
     const documents = [];
     for (const doc of docs) {
-      let host;
-      if (doc === "collection") {
-        host = place("export-pages");
-        layOutCollectionPages(inv, host);
-      } else {
-        state.printDoc = doc;
-        buildPrintPages();
-        await imagesReady($("invoicePages"));
-        buildPrintPages();   // measured again with every picture in place
-        host = place("inv-sheets invoice-sheets export-pages");
-        host.append(...Array.from($("invoicePages").children));
-        clearPrintPages();   // the print area is free again while the pages are drawn
-        state.printDoc = null;
-      }
+      state.printDoc = doc;
+      state.collectionId = inv.id;
+      buildPrintPages();
+      await imagesReady($("invoicePages"));
+      buildPrintPages();   // measured again with every picture in place
+      const host = place("inv-sheets invoice-sheets export-pages");
+      host.append(...Array.from($("invoicePages").children));
+      clearPrintPages();   // the print area is free again while the pages are drawn
+      state.printDoc = null;
       await imagesReady(host);
       documents.push({ name: docFileName(inv, doc), pages: Array.from(host.children) });
     }
     return await InvoiceExport.build(documents, { number: inv.invoiceNumber, format, paper });
   } finally {
     hosts.forEach((host) => host.remove());
-  }
-}
-
-// The Bon de retrait as pages for a picture or a browser PDF: the same content and look as when it is printed, with the table
-// (and its heading) and the history carried over to a next page when they do not fit on one.
-function layOutCollectionPages(inv, host) {
-  const source = document.createElement("div");
-  source.innerHTML = collectionHtml(inv);
-  let page;
-  const newPage = () => {
-    page = document.createElement("div");
-    page.className = "invoice collection-print slip-page";
-    host.appendChild(page);
-  };
-  const overflows = () => {
-    const last = page.lastElementChild;
-    return Boolean(last) && last.offsetTop + last.offsetHeight > page.clientHeight - parseFloat(getComputedStyle(page).paddingBottom) + 0.5;
-  };
-  // A block with many entries (the table, the history): `shell()` makes an empty one, entries move to a new one as pages fill.
-  const flow = (entries, shell) => {
-    let { box, list } = shell();
-    for (const entry of entries) {
-      list.appendChild(entry);
-      if (!overflows() || (list.children.length === 1 && page.children.length === 1)) continue;
-      entry.remove();
-      if (!list.children.length) box.remove();
-      newPage();
-      ({ box, list } = shell());
-      list.appendChild(entry);
-    }
-  };
-  newPage();
-  for (const block of Array.from(source.children)) {
-    if (block.tagName === "TABLE") {
-      flow(Array.from(block.tBodies[0].rows), () => {
-        const box = block.cloneNode(false);
-        box.appendChild(block.tHead.cloneNode(true));
-        const list = box.appendChild(document.createElement("tbody"));
-        page.appendChild(box);
-        return { box, list };
-      });
-    } else if (block.tagName === "SECTION") {
-      flow(Array.from(block.querySelectorAll(".inv-pay")), () => {
-        const box = block.cloneNode(false);
-        box.appendChild(block.querySelector("h3").cloneNode(true));
-        page.appendChild(box);
-        return { box, list: box };
-      });
-    } else {
-      page.appendChild(block);
-      if (overflows() && page.children.length > 1) { newPage(); page.appendChild(block); }
-    }
   }
 }
 
@@ -4188,24 +4131,25 @@ function viewInvoice(id) {
 // Only a saved, open invoice with goods still to hand over has a Bon de retrait.
 const hasCollection = (inv) => Boolean(inv && state.invoices.some((i) => i.id === inv.id) && !Validation.isCancelled(inv) && Validation.deliveryDetail(inv).toCollect.length);
 
-// Puts the collection document in the page as the thing to be printed.
-function showCollectionPage(inv) {
-  $("collectionPrint").innerHTML = collectionHtml(inv);
-  document.body.dataset.printing = "collection";
-}
-
-// Prints the collection document of an invoice: only what is still to collect, with no prices and no amounts.
+// Prints the collection document of an invoice: only what is still to collect, with no prices and no amounts. Its pages are
+// built like an invoice's (collectionPieces, buildPrintPages).
 function printCollection(invoiceId, title) {
   const inv = state.invoices.find((i) => i.id === invoiceId);
   if (!inv || !Validation.deliveryDetail(inv).toCollect.length) return;
   const original = document.title;
-  showCollectionPage(inv);
   document.title = title || Validation.collectionNumber(inv);
-  window.addEventListener("afterprint", () => {
-    document.title = original;
-    delete document.body.dataset.printing;
-  }, { once: true });
-  window.print();
+  state.printDoc = "collection";
+  state.collectionId = inv.id;
+  const restore = () => { document.title = original; state.printDoc = null; clearPrintPages(); };
+  window.addEventListener("afterprint", restore, { once: true });
+  try {
+    buildPrintPages();
+    window.print();
+  } catch (e) {
+    if (typeof window.removeEventListener === "function") window.removeEventListener("afterprint", restore);
+    restore();
+    throw e;
+  }
 }
 
 /* ---------- Which documents to print ----------
@@ -5021,14 +4965,15 @@ function invoiceHtml(inv) {
 /* ---------- Printing the invoice over several pages (the layout rules are in invoice-print.js) ---------- */
 
 // The small header at the top of every printed page after the first: whose invoice this is.
-function continuationHeadHtml(inv, docType = "delivery") {
-  const biz = inv.business || Validation.businessSnapshot(state.settings);
+function continuationHeadHtml(inv, docType = "delivery", biz = inv.business || Validation.businessSnapshot(state.settings)) {
   const cust = inv.customer || { name: WALK_IN, phone: "", address: "" };
   const second = secondCustomerName(inv);
   const customer = customerLabel(cust.name) + (second ? " / " + second : "");
   return `<div class="inv-cont-head">
       <div class="inv-cont-left"><div class="inv-cont-biz">${esc(biz.name)}</div><div class="inv-cont-sub"><span class="label">${esc(t("inv.customer"))}</span> ${esc(customer)}</div></div>
-      <div class="inv-cont-right"><div class="inv-cont-title">${esc(t(docType === "invoice" ? "inv.continued" : "inv.deliveryContinued"))}</div><div class="inv-cont-sub"><span class="label">${esc(t("inv.number"))}</span> ${esc(inv.invoiceNumber)} &nbsp; <span class="label">${esc(t("inv.date"))}</span> ${esc(formatDate(inv.date))}</div></div>
+      <div class="inv-cont-right"><div class="inv-cont-title">${esc(t(docType === "invoice" ? "inv.continued" : docType === "collection" ? "collect.continued" : "inv.deliveryContinued"))}</div><div class="inv-cont-sub">${
+        docType === "collection" ? `<span class="label">${esc(t("collect.docNumber"))}</span> ${esc(Validation.collectionNumber(inv))} &nbsp; ` : ""
+      }<span class="label">${esc(t("inv.number"))}</span> ${esc(inv.invoiceNumber)} &nbsp; <span class="label">${esc(t("inv.date"))}</span> ${esc(formatDate(inv.date))}</div></div>
     </div>`;
 }
 
@@ -5064,10 +5009,10 @@ function clearPrintPages() {
 // All three are always present (the middle one is empty without a seller), so the grid in css/style.css keeps the name in
 // the middle of the sheet, not merely in the space left between the other two. The preview and the print use this same function.
 // The last page also carries the thank-you, centred just above this line.
-function invoiceFooterHtml(inv, page, total) {
+function invoiceFooterHtml(inv, page, total, { number = inv.invoiceNumber, thanks: withThanks = true } = {}) {
   const seller = sellerNameOf(inv);
-  const thanks = page === total ? `<div class="inv-foot-thanks">${esc(t("inv.thanks"))}</div>` : "";
-  return `<div class="inv-page-bottom">${thanks}<div class="inv-page-foot"><span class="foot-number">${esc(inv.invoiceNumber)}</span>` +
+  const thanks = withThanks && page === total ? `<div class="inv-foot-thanks">${esc(t("inv.thanks"))}</div>` : "";
+  return `<div class="inv-page-bottom">${thanks}<div class="inv-page-foot"><span class="foot-number">${esc(number)}</span>` +
     `<span class="foot-seller" dir="auto"${seller ? ` title="${esc(seller)}"` : ""}>${esc(seller)}</span>` +
     `<span class="foot-page">${esc(t("inv.pageOf", { page, total }))}</span></div></div>`;
 }
@@ -5075,8 +5020,17 @@ function invoiceFooterHtml(inv, page, total) {
 // Runs just before the browser prints (the Print button, Ctrl+P, the browser menu). Anything that goes wrong leaves the
 // browser's own pagination of the preview, which is how invoices were printed before.
 function buildPrintPages() {
-  if (document.body.dataset.printing || typeof InvoicePrint === "undefined") return;   // a purchase or collection document is printed instead
+  if (document.body.dataset.printing || typeof InvoicePrint === "undefined") return;   // a purchase is printed instead
   try {
+    if (state.printDoc === "collection") {
+      const inv = state.invoices.find((i) => i.id === state.collectionId);
+      if (!inv) { clearPrintPages(); return; }
+      const pieces = collectionPieces(inv);
+      InvoicePrint.paginate($("invoicePages"), pieces.items, pieces.options);
+      document.documentElement.dataset.invoicePages = "1";
+      $("invoicePages").querySelectorAll("img").forEach((img) => { if (!img.complete) img.addEventListener("load", () => { if (state.printDoc === "collection") buildPrintPages(); }, { once: true }); });
+      return;
+    }
     if (ReturnsUI.showing() && !state.invoiceEdit) {
       const pieces = ReturnsUI.printPieces();
       if (!pieces) { clearPrintPages(); return; }
@@ -5183,47 +5137,57 @@ function fitPreviewSheets() {
   if (view.style.getPropertyValue("--sheet-scale") !== value) view.style.setProperty("--sheet-scale", value);
 }
 
-// The collection document: what is still to collect on an invoice, and nothing else. It is NOT an invoice: it has no
-// prices and no amounts, it says which invoice the goods were already sold on, and it is numbered after that invoice
-// (INV-000030 -> COL-000030). Payment is recorded on the invoice only, so these goods can not be charged a second time.
-function collectionHtml(inv) {
-  const biz = inv.business || Validation.businessSnapshot(state.settings);
+// The collection document (Bon de retrait), made of the invoice's own parts and laid out by the same paginator: the invoice's
+// header and customer row, one compact line per product still to hand over (with a box to tick), the delivery history, then the
+// loading signature with the payment statement. No price and no amount. The business details are the ones in Settings today:
+// the slip is issued today, for the people loading the goods.
+function collectionPieces(inv) {
+  const biz = Validation.businessSnapshot(state.settings);
   const cust = inv.customer || { name: WALK_IN, phone: "", address: "" };
-  const line = (text) => (text ? `<div>${esc(text)}</div>` : "");
-  const logo = state.settings.logo ? `<img class="inv-logo" src="${esc(state.settings.logo)}" alt="${esc(t("logo.alt"))}">` : "";
+  const number = Validation.collectionNumber(inv);
   const detail = Validation.deliveryDetail(inv);
+  const head = invoiceHeadHtml(biz, state.settings.logo, "collection");
+  const meta = invoiceMetaHtml(inv, cust, [
+    [t("collect.docNumber"), number],
+    [t("collect.docInvoice"), `${inv.invoiceNumber} (${formatDate(inv.date)})`],
+    [t("collect.docIssued"), formatDateTime(new Date().toISOString())],
+  ]);
+  const thead = `<thead><tr><th>${esc(t("inv.product"))}</th><th class="num">${esc(t("collect.docQty"))}</th><th class="num">${esc(t("collect.colSold"))}</th><th class="num">${esc(t("collect.colDelivered"))}</th></tr></thead>`;
   const rows = detail.toCollect.length
-    ? detail.toCollect.map((l) => `<tr><td>${esc(invoiceItemLabel(l.item))}${invoiceItemTypeHtml(l.item)}<div class="inv-sub">${esc(t("collect.docSold", { sold: qtyText(l.qty, l.item.sellingUnit), delivered: qtyText(l.delivered, l.item.sellingUnit) }))}</div></td><td class="num collect-qty">${esc(qtyText(l.remaining, l.item.sellingUnit))}</td></tr>`).join("")
-    : `<tr><td colspan="2" class="none">${esc(t("collect.docNothing"))}</td></tr>`;
-  const done = (inv.deliveries || []).map((d, n) => {
-    const what = d.type === "sale" ? t("inv.deliverySale") : Validation.receiptNumber(inv, inv.deliveries.slice(0, n + 1).filter((x) => x.type === "collection").length);
-    const things = d.lines.map((l) => {
-      const item = inv.items.find((i) => i.lineId === l.lineId);
-      return t("inv.deliveryLine", { quantity: qtyText(l.qty, item && item.sellingUnit), name: item ? invoiceItemLabel(item) : "" });
-    }).join(", ");
-    return `<div class="inv-pay"><span class="when">${esc(formatDateTime(d.date))}</span><span>${esc(what)}: ${esc(things)}</span></div>`;
-  }).join("");
-  return `<header class="inv-head">
-      <div>${logo}<div class="inv-biz-name">${esc(biz.name)}</div>${line(biz.address)}${businessPhonesHtml(biz)}${line(biz.email)}</div>
-      <div class="inv-title collect-title">${esc(t("collect.docTitle"))}</div>
-    </header>
-    <div class="collect-banner">${esc(t("collect.docNotice", { invoice: inv.invoiceNumber }))}</div>
-    <div class="inv-meta">
-      ${customerBlockHtml(inv, cust)}
-      <div class="right">
-        <div><span class="label">${esc(t("collect.docNumber"))}</span> ${esc(Validation.collectionNumber(inv))}</div>
-        <div><span class="label">${esc(t("collect.docInvoice"))}</span> ${esc(inv.invoiceNumber)} (${esc(formatDate(inv.date))})</div>
-        <div><span class="label">${esc(t("collect.docIssued"))}</span> ${esc(formatDateTime(new Date().toISOString()))}</div>
-      </div>
-    </div>
-    <table class="inv-table">
-      <thead><tr><th>${esc(t("inv.product"))}</th><th class="num">${esc(t("collect.docQty"))}</th></tr></thead>
-      <tbody>${rows}</tbody>
-    </table>
-    ${done ? `<section class="inv-payments"><h3>${esc(t("inv.deliveryHistory"))}</h3>${done}</section>` : ""}
-    <div class="collect-sign"><div>${esc(t("collect.docReceived"))}</div><div>${esc(t("collect.docDate"))}</div></div>
-    <p class="inv-thanks">${esc(t("collect.docFooter", { invoice: inv.invoiceNumber }))}</p>`;
+    ? detail.toCollect.map((l) => `<tr><td>${esc(invoiceItemLabel(l.item))}${invoiceItemTypeHtml(l.item)}</td><td class="num collect-qty">${esc(qtyText(l.remaining, l.item.sellingUnit))}</td>` +
+      `<td class="num collect-was">${esc(qtyText(l.qty, l.item.sellingUnit))}</td><td class="num collect-was">${esc(qtyText(l.delivered, l.item.sellingUnit))}</td></tr>`)
+    : [`<tr><td colspan="4" class="none">${esc(t("collect.docNothing"))}</td></tr>`];
+  // "inv-items" gives the quantity to collect the invoice's tick box.
+  const table = (list) => `<table class="inv-table inv-items collect-table">${thead}<tbody>${list.join("")}</tbody></table>`;
+  const history = {
+    cls: "inv-payments", title: t("inv.deliveryHistory"),
+    entries: (inv.deliveries || []).map((d, n) => {
+      const what = d.type === "sale" ? t("inv.deliverySale") : Validation.receiptNumber(inv, inv.deliveries.slice(0, n + 1).filter((x) => x.type === "collection").length);
+      const things = d.lines.map((l) => {
+        const item = inv.items.find((i) => i.lineId === l.lineId);
+        return t("inv.deliveryLine", { quantity: qtyText(l.qty, item && item.sellingUnit), name: item ? invoiceItemLabel(item) : "" });
+      }).join(", ");
+      return `<div class="inv-pay"><span class="when">${esc(formatDateTime(d.date))}</span><span>${esc(what)}: ${esc(things)}</span></div>`;
+    }),
+  };
+  const field = (label, cls) => `<div class="collect-field ${cls}"><span>${esc(label)}</span><i></i></div>`;
+  const sign = `<div class="collect-sign"><div class="collect-fields">${field(t("collect.docPrepared"), "by")}${field(t("collect.docDate"), "on")}</div>` +
+    `<p class="collect-note">${esc(t("collect.docFooter", { invoice: inv.invoiceNumber }))}</p></div>`;
+  const items = [
+    { kind: "block", html: head + meta },
+    { kind: "flow", lead: "", entries: rows, build: table },
+  ];
+  if (history.entries.length) items.push({ kind: "flow", lead: "", entries: history.entries, build: (entries, continued) => invoiceSectionHtml(history, entries, continued) });
+  // `carry`: when the signature does not fit under the lists, their last three lines go with it, so no page holds a signature alone.
+  items.push({ kind: "block", html: sign, carry: 3 });
+  const options = {
+    continuation: continuationHeadHtml(inv, "collection", biz),
+    footer: (page, total) => invoiceFooterHtml(inv, page, total, { number, thanks: false }),
+  };
+  return { items, options, html: head + meta + table(rows) + (history.entries.length ? invoiceSectionHtml(history, history.entries, false) : "") + sign };
 }
+
+const collectionHtml = (inv) => collectionPieces(inv).html;
 
 // Payment box above a saved invoice: totals plus the "Add Payment" control.
 function renderPayBox() {

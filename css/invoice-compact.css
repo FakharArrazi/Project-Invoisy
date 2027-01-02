@@ -1,8 +1,8 @@
 /* ==========================================================================
    Printed invoice - compact A4 layout (customer row, product rows, horizontal financial summary).
 
-   It applies to the invoice only (the preview pages and the printed pages are built from the same markup). The collection document and the
-   purchase print keep their own layout. It is loaded after rtl.css and written with logical properties (start / end), so it reads the
+   It applies to the invoice (the preview pages and the printed pages are built from the same markup) and, sharing its parts, to the return
+   note and the collection document. The purchase print keeps its own layout. It is loaded after rtl.css and written with logical properties (start / end), so it reads the
    same way in Arabic as in English and French. Page size, margins and the footer are in style.css (.inv-sheets).
    ========================================================================== */
 
@@ -107,3 +107,19 @@ html .inv-summary .inv-totals { flex: 1 0 100%; }
 /* The return note's long quantity heading does not widen the column (which would push the figures away from their boxes): it takes no
    width there and reaches over the free side of the product heading instead. */
 .inv-sheets .inv-qty-head { display: flex; justify-content: flex-end; width: 0; margin-inline-start: auto; white-space: nowrap; }
+
+/* ---------- Collection document (Bon de retrait) ---------- */
+
+/* One line per product: what to take now (ticked by hand), then what was sold and what already left, both in grey. */
+.inv-sheets .inv-table.collect-table th:nth-child(n+2), .inv-sheets .inv-table.collect-table td.num { width: 1%; white-space: nowrap; }
+.inv-sheets .inv-table.collect-table th:nth-child(n+3), .inv-sheets .inv-table.collect-table td.num:nth-child(n+3) { padding-inline-start: 5mm; }
+.inv-sheets .collect-table .collect-qty { font-weight: 700; }
+.inv-sheets .collect-table .collect-was { color: #555; }
+
+/* The loading signature: two ruled fields on one line, then the payment statement as a small note. They stay together. */
+.inv-sheets .collect-sign { margin-top: 7mm; break-inside: avoid; }
+.inv-sheets .collect-fields { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr); gap: 8mm; }
+.inv-sheets .collect-field { display: flex; align-items: flex-end; gap: 2mm; font-size: 9pt; font-weight: 700; }
+.inv-sheets .collect-field span { white-space: nowrap; }
+.inv-sheets .collect-field i { flex: 1; height: 8mm; border-bottom: 1px solid #000; }
+.inv-sheets .collect-note { margin: 4mm 0 0; padding-top: 1.5mm; border-top: 1px solid #ddd; text-align: center; font-size: 8.5pt; line-height: 1.3; color: #333; }

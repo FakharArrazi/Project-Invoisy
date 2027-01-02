@@ -291,13 +291,13 @@ with sync_playwright() as p:
     # is that document alone, with no invoice pages, continuation headers or page numbers.
     print_invoice(page, "12-before-collection", {"items": 30, "payments": 2, "deliveries": [1, 1]})
     built = page.evaluate("() => document.getElementById('invoicePages').children.length")
-    page.evaluate("() => { const inv = state.invoices[0]; document.getElementById('collectionPrint').innerHTML = collectionHtml(inv); document.body.dataset.printing = 'collection'; }")
+    page.evaluate("() => { state.printDoc = 'collection'; state.collectionId = state.invoices[0].id; buildPrintPages(); }")
     path = OUT / "12-collection.pdf"
     page.pdf(path=str(path), prefer_css_page_size=True, print_background=True)
-    page.evaluate("() => { delete document.body.dataset.printing; }")
+    page.evaluate("() => { state.printDoc = null; }")
     pdf = read_pdf(path)
     alltext = " ".join(p["text"] for p in pdf)
-    check(built >= 2 and "COL-000018" in alltext and "STATUS:" not in alltext and "Page 1 of" not in alltext and "INVOICE — CONTINUED" not in alltext,
+    check(built >= 2 and "COL-000018" in alltext and "STATUS:" not in alltext and "INVOICE — CONTINUED" not in alltext,
           "the collection document prints alone, even right after an invoice was printed (%d pages built before)" % built)
 
     # The fall-back: if pages can not be built the browser prints the preview as before.

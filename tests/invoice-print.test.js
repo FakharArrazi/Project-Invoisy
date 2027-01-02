@@ -150,3 +150,36 @@ test("an invoice that does not fit on one page still goes over several, the quic
   assert.deepEqual(entriesIn(pages.flat()), rows(30, 10).map((r) => r.split(":")[0]));
   pages.forEach((page, index) => assert.ok(pageHeight(page, index) <= PAGE, `page ${index + 1} fits`));
 });
+
+test("a block with `carry` that does not fit takes the last entries of the list with it, never standing alone", () => {
+  const sign = { kind: "block", html: "sign:20", carry: 2 };
+  for (let n = 1; n <= 60; n++) {
+    const pages = layout([block("head", 20), flow(rows(n, 5), table), sign], fits);
+    assert.deepEqual(pages.flatMap(entriesIn), Array.from({ length: n }, (_, i) => `row${i + 1}`), n + " rows: each once, in order");
+    pages.forEach((page, i) => assert.ok(pageHeight(page, i) <= PAGE, n + " rows: page " + (i + 1) + " is too full"));
+    const last = pages.at(-1);
+    assert.equal(last.at(-1), "sign:20");
+    if (pages.length > 1) assert.ok(entriesIn(last).length >= 1, n + " rows: the signature is not alone");
+  }
+  // 13 rows fill the first page (20 + 5 + 65 = 90): the signature goes on with the last two.
+  const pages = layout([block("head", 20), flow(rows(13, 5), table), sign], fits);
+  assert.deepEqual(pages.map(entriesIn).map((p) => p.length), [11, 2]);
+  // Without `carry` (an invoice's own blocks) nothing changes.
+  assert.deepEqual(layout([block("head", 20), flow(rows(13, 5), table), block("sign", 20)], fits).map(entriesIn).map((p) => p.length), [13, 0]);
+});
+
+test("`carry` reaches past a short list under the main one (the delivery history) into the list above", () => {
+  const sign = { kind: "block", html: "sign:20", carry: 3 };
+  const history = (n) => flow(Array.from({ length: n }, (_, i) => `past${i + 1}:5`), (entries) => "history[" + entries.join("|") + "]:" + (3 + entries.length * 5));
+  for (let receipts = 1; receipts <= 5; receipts++) {
+    for (let n = 1; n <= 45; n++) {
+      const pages = layout([block("head", 20), flow(rows(n, 5), table), history(receipts), sign], fits);
+      const text = pages.map((p) => p.join(" "));
+      const all = text.join(" ");
+      for (let i = 1; i <= n; i++) assert.equal(all.split(new RegExp(`row${i}:`)).length, 2, `${n} rows: row ${i} once`);
+      for (let i = 1; i <= receipts; i++) assert.equal(all.split(new RegExp(`past${i}:`)).length, 2, `${n} rows: delivery ${i} once`);
+      pages.forEach((page, i) => assert.ok(pageHeight(page, i) <= PAGE, `${n} rows: page ${i + 1} is too full`));
+      if (pages.length > 1) assert.match(text.at(-1), /(row|past)\d+:.*sign/, `${n} rows, ${receipts} deliveries: the signature is not alone`);
+    }
+  }
+});

@@ -118,10 +118,10 @@ test("Save as PDF with the three documents ticked: three Save dialogs, three sep
       assert.match(text(names[0]).stdout, /DELIVERY[\s\S]*?NOTE/);
       assert.match(text(names[1]).stdout, /INVOICE/);
       const slip = text(names[2]).stdout;
-      assert.match(slip, /COLLECTION DOCUMENT|COL-000001/);
+      assert.match(slip, /COLLECTION[\s\S]*SLIP|COL-000001/);
       assert.match(slip, /Everton Grey/);
       assert.doesNotMatch(slip, /8[,\s]?000/, "no amounts on the slip");
     }
-    await until(async () => (await run.page.title()) === "Invoisy" && !(await run.page.evaluate(() => document.body.dataset.printing)), 10000, "the page back to normal");
+    await until(async () => (await run.page.title()) === "Invoisy" && !(await run.page.evaluate(() => state.printDoc)), 10000, "the page back to normal");
   } finally { await closeAll(); remove(userData); remove(out); }
 });

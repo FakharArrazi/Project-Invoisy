@@ -34,8 +34,7 @@ async function boot({ language = "fr", dialog = true, collect = true } = {}) {
         print() {
           if (print.fail) throw new Error("blocked");
           app.api.buildPrintPages();       // what the browser's beforeprint does
-          const slip = app.page.body.dataset.printing === "collection";
-          jobs.push({ name: app.page.title, html: slip ? app.field("collectionPrint").innerHTML : pages.join("") });
+          jobs.push({ name: app.page.title, html: pages.join("") });
           const after = listeners.filter((l) => l.type === "afterprint");
           listeners = listeners.filter((l) => l.type !== "afterprint");   // all of them are { once: true }
           after.forEach((l) => l.fn());
